@@ -83,6 +83,9 @@ every security review also accounts for.
 - New dependencies are justified, maintained, and pinned via the lockfile;
   `npm audit --audit-level=high` passes. Prefer the platform or an existing
   dependency over a new one.
+- GitHub Actions are pinned to a full commit SHA with a `# vX.Y.Z` comment
+  (Dependabot keeps them current). Downloaded binaries are checked against a
+  hash pinned in the workflow, not one fetched from the same release.
 
 ## Comparing secrets
 
