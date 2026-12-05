@@ -90,7 +90,7 @@ describe('doRangesOverlap', () => {
 });
 
 describe('parseLoanRange', () => {
-  const today = date('2027-01-10');
+  const asOf = date('2027-01-10');
 
   test.each([
     ['a 30-day loan', '2027-01-10', '2027-02-08', 'ok'],
@@ -102,7 +102,7 @@ describe('parseLoanRange', () => {
     ['a date that does not exist', '2027-02-27', '2027-02-30', 'invalid_date'],
     ['a malformed start', 'tomorrow', '2027-01-12', 'invalid_date'],
   ])('given %s, should return %s', (_label, startDate, endDate, expected) => {
-    const result = parseLoanRange({ startDate, endDate, today });
+    const result = parseLoanRange({ startDate, endDate, asOf });
 
     const actual = result.ok ? 'ok' : result.reason;
 
@@ -110,7 +110,7 @@ describe('parseLoanRange', () => {
   });
 
   test('given a valid range, should return the parsed dates', () => {
-    const actual = parseLoanRange({ startDate: '2027-01-11', endDate: '2027-01-12', today });
+    const actual = parseLoanRange({ startDate: '2027-01-11', endDate: '2027-01-12', asOf });
     const expected = {
       ok: true,
       range: { startDate: '2027-01-11', endDate: '2027-01-12' },

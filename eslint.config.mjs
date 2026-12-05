@@ -153,14 +153,16 @@ export default tseslint.config(
         'error',
         ...RESTRICTED_SYNTAX,
         NO_DEFAULT_EXPORT,
-        {
-          selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']",
+        ...[
+          "MemberExpression[object.name='Date'][property.name='now']",
+          "MemberExpression[object.name='Date'][property.value='now']",
+          "MemberExpression[object.name='performance'][property.name='now']",
+          "MemberExpression[object.name='globalThis'][property.name='Date']",
+          "NewExpression[callee.name='Date'][arguments.length=0]",
+        ].map((selector) => ({
+          selector,
           message: 'convex/model is pure: take the time as an argument.',
-        },
-        {
-          selector: "NewExpression[callee.name='Date'][arguments.length=0]",
-          message: 'convex/model is pure: take the time as an argument.',
-        },
+        })),
       ],
       'no-restricted-imports': [
         'error',
@@ -170,7 +172,9 @@ export default tseslint.config(
           ],
           patterns: [
             {
-              group: ['**/_generated/**', '**/lib/**', 'convex/server/*'],
+              // Model files import only each other: parent paths reach generated code, the
+              // ctx-bound helpers in convex/lib and the Convex function modules.
+              group: ['../**', 'convex/server/*'],
               message: 'convex/model is pure: no Convex server code.',
             },
           ],

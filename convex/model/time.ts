@@ -1,10 +1,11 @@
-import { LOAN_MAX_DAYS } from './validators.ts';
-
 /** LendLoop serves one neighbourhood, so every calendar date is read in this zone. */
 export const NEIGHBOURHOOD_TIME_ZONE = 'Europe/London';
 
 /** A valid calendar date as `YYYY-MM-DD`. These strings sort in date order. */
 export type IsoDate = string & { readonly __brand: 'IsoDate' };
+
+/** Longest loan, counting the start and end dates. */
+export const LOAN_MAX_DAYS = 30;
 
 export type DateRange = Readonly<{ startDate: IsoDate; endDate: IsoDate }>;
 
@@ -61,17 +62,17 @@ export type LoanRangeResult =
       reason: 'invalid_date' | 'end_before_start' | 'start_in_past' | 'too_long';
     }>;
 
-/** Checks a requested loan range against today's date and the longest allowed loan. */
+/** Checks a requested loan range against today's date (`asOf`) and the longest allowed loan. */
 export const parseLoanRange = ({
   startDate,
   endDate,
-  today,
-}: Readonly<{ startDate: string; endDate: string; today: IsoDate }>): LoanRangeResult => {
+  asOf,
+}: Readonly<{ startDate: string; endDate: string; asOf: IsoDate }>): LoanRangeResult => {
   const start = parseIsoDate(startDate);
   const end = parseIsoDate(endDate);
   if (start === null || end === null) return { ok: false, reason: 'invalid_date' };
   if (end < start) return { ok: false, reason: 'end_before_start' };
-  if (start < today) return { ok: false, reason: 'start_in_past' };
+  if (start < asOf) return { ok: false, reason: 'start_in_past' };
   const range = { startDate: start, endDate: end };
   if (countLoanDays(range) > LOAN_MAX_DAYS) return { ok: false, reason: 'too_long' };
   return { ok: true, range };

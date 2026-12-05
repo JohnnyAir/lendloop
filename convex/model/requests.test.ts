@@ -7,13 +7,15 @@ import {
   REQUEST_STATUSES,
   canTransition,
   deriveAvailability,
+  blockedRange,
   effectiveEndDate,
   isOverdue,
   notificationKey,
   reminderKey,
   selectRecipient,
   transition,
-  type Loan,
+  type Actor,
+  type DatedRequest,
   type RequestChange,
   type RequestEvent,
   type RequestState,
@@ -45,30 +47,39 @@ const ALL_CHANGES = (['approved', 'declined', 'cancelled', 'returned'] as const)
   ALL_REASONS.map((reason) => ({ status: to, reason }) as unknown as RequestChange),
 );
 
-/** The transition table, written out by hand from the plan. */
+const ACTORS: readonly Actor[] = ['owner', 'borrower', 'system'];
+
+/** The transition table, written out by hand from the plan, with who may make each change. */
 const ALLOWED = new Set([
-  'pending→approved',
-  'pending→declined:owner',
-  'pending→declined:overlap',
-  'pending→cancelled:borrower',
-  'pending→cancelled:listing_removed',
-  'pending→cancelled:expired',
-  'approved→cancelled:listing_removed',
-  'approved→returned',
+  'owner: pending→approved',
+  'owner: pending→declined:owner',
+  'system: pending→declined:overlap',
+  'borrower: pending→cancelled:borrower',
+  'system: pending→cancelled:listing_removed',
+  'system: pending→cancelled:expired',
+  'system: approved→cancelled:listing_removed',
+  'owner: approved→returned',
 ]);
 
-const describeChange = (from: RequestStatus, change: RequestChange) => {
+const describeChange = (actor: Actor, from: RequestStatus, change: RequestChange) => {
   const reason = 'reason' in change ? change.reason : undefined;
-  return reason === undefined ? `${from}→${change.status}` : `${from}→${change.status}:${reason}`;
+  const to = reason === undefined ? change.status : `${change.status}:${reason}`;
+  return `${actor}: ${from}→${to}`;
 };
 
-const COMBINATIONS = REQUEST_STATUSES.flatMap((from) =>
-  ALL_CHANGES.map((change) => [describeChange(from, change), from, change] as const),
+const COMBINATIONS = ACTORS.flatMap((actor) =>
+  REQUEST_STATUSES.flatMap((from) =>
+    ALL_CHANGES.map(
+      (change) => [describeChange(actor, from, change), actor, from, change] as const,
+    ),
+  ),
 );
 
 describe('canTransition', () => {
-  test('given every (from, to, reason) combination, should allow exactly the table rows', () => {
-    const actual = COMBINATIONS.filter(([, from, change]) => canTransition(from, change))
+  test('given every (actor, from, to, reason) combination, should allow exactly the table rows', () => {
+    const actual = COMBINATIONS.filter(([, actor, from, change]) =>
+      canTransition({ from, change, actor }),
+    )
       .map(([label]) => label)
       .toSorted();
     const expected = [...ALLOWED].toSorted();
@@ -80,8 +91,10 @@ describe('canTransition', () => {
 describe('transition', () => {
   test.each(COMBINATIONS.filter(([label]) => !ALLOWED.has(label)))(
     'given %s, should throw CONFLICT',
-    (_label, from, change) => {
-      const actual = toErrorCode(catchError(() => transition(stateFor(from), change, AT)));
+    (_label, actor, from, change) => {
+      const actual = toErrorCode(
+        catchError(() => transition(stateFor(from), { change, actor, now: AT })),
+      );
       const expected = 'CONFLICT';
 
       expect(actual).toEqual(expected);
@@ -89,29 +102,33 @@ describe('transition', () => {
   );
 
   test.each([
-    ['pending', { status: 'approved' }, { status: 'approved', approvedAt: AT }],
+    ['owner', 'pending', { status: 'approved' }, { status: 'approved', approvedAt: AT }],
     [
+      'system',
       'pending',
       { status: 'declined', reason: 'overlap' },
       { status: 'declined', declinedAt: AT, reason: 'overlap' },
     ],
     [
+      'system',
       'pending',
       { status: 'cancelled', reason: 'expired' },
       { status: 'cancelled', cancelledAt: AT, reason: 'expired' },
     ],
     [
+      'system',
       'approved',
       { status: 'cancelled', reason: 'listing_removed' },
       { status: 'cancelled', cancelledAt: AT, reason: 'listing_removed' },
     ],
     [
+      'owner',
       'approved',
       { status: 'returned' },
       { status: 'returned', approvedAt: APPROVED_AT, returnedAt: AT },
     ],
-  ] as const)('given %s and %j, should return %j', (from, change, expected) => {
-    const actual = transition(stateFor(from), change, AT);
+  ] as const)('given %s moving %s with %j, should return %j', (actor, from, change, expected) => {
+    const actual = transition(stateFor(from), { change, actor, now: AT });
 
     expect(actual).toEqual(expected);
   });
@@ -178,20 +195,28 @@ describe('reminderKey', () => {
   });
 });
 
-const createLoan = (range: DateRange, status: RequestStatus = 'approved'): Loan => ({
+const createRequest = (range: DateRange, status: RequestStatus = 'approved'): DatedRequest => ({
   ...range,
   state: stateFor(status),
 });
 
 describe('isOverdue', () => {
   test.each([
-    ['an approved loan that ended yesterday', createLoan(RANGES.endedYesterday), true],
-    ['an approved loan due today', createLoan(RANGES.endsToday), false],
-    ['an approved loan that starts today', createLoan(RANGES.startsToday), false],
-    ['a returned loan that ended yesterday', createLoan(RANGES.endedYesterday, 'returned'), false],
-    ['a pending request that ended yesterday', createLoan(RANGES.endedYesterday, 'pending'), false],
-  ])('given %s, should return %s', (_label, loan, expected) => {
-    const actual = isOverdue({ loan, asOf: AS_OF });
+    ['an approved loan that ended yesterday', createRequest(RANGES.endedYesterday), true],
+    ['an approved loan due today', createRequest(RANGES.endsToday), false],
+    ['an approved loan that starts today', createRequest(RANGES.startsToday), false],
+    [
+      'a returned loan that ended yesterday',
+      createRequest(RANGES.endedYesterday, 'returned'),
+      false,
+    ],
+    [
+      'a pending request that ended yesterday',
+      createRequest(RANGES.endedYesterday, 'pending'),
+      false,
+    ],
+  ])('given %s, should return %s', (_label, request, expected) => {
+    const actual = isOverdue({ request, asOf: AS_OF });
 
     expect(actual).toEqual(expected);
   });
@@ -202,17 +227,17 @@ describe('effectiveEndDate', () => {
     ['a loan that ended yesterday', RANGES.endedYesterday, '2027-01-10'],
     ['a loan due today', RANGES.endsToday, '2027-01-10'],
     ['a loan that ends later', RANGES.startsTomorrow, '2027-01-13'],
-  ])('given %s, should return %s', (_label, loan, expected) => {
-    const actual = effectiveEndDate({ loan, asOf: AS_OF });
+  ])('given %s, should return %s', (_label, range, expected) => {
+    const actual = effectiveEndDate({ range, asOf: AS_OF });
 
     expect(actual).toEqual(expected);
   });
 
   test('given an unreturned overdue loan, should block a new range that starts today', () => {
-    const loan = RANGES.endedYesterday;
-    const blocked = { startDate: loan.startDate, endDate: effectiveEndDate({ loan, asOf: AS_OF }) };
-
-    const actual = doRangesOverlap(blocked, RANGES.startsToday);
+    const actual = doRangesOverlap(
+      blockedRange({ loan: RANGES.endedYesterday, asOf: AS_OF }),
+      RANGES.startsToday,
+    );
     const expected = true;
 
     expect(actual).toEqual(expected);
@@ -227,45 +252,65 @@ describe('deriveAvailability', () => {
     [
       'a removed tool on loan',
       { status: 'removed' } as const,
-      [createLoan(RANGES.startsToday)],
+      [createRequest(RANGES.startsToday)],
       'removed',
     ],
     [
       'an approved loan that ended yesterday',
       listed,
-      [createLoan(RANGES.endedYesterday)],
+      [createRequest(RANGES.endedYesterday)],
       'overdue',
     ],
-    ['an approved loan due today', listed, [createLoan(RANGES.endsToday)], 'on_loan'],
-    ['an approved loan starting today', listed, [createLoan(RANGES.startsToday)], 'on_loan'],
-    ['an approved single-day loan today', listed, [createLoan(RANGES.todayOnly)], 'on_loan'],
+    ['an approved loan due today', listed, [createRequest(RANGES.endsToday)], 'on_loan'],
+    ['an approved loan starting today', listed, [createRequest(RANGES.startsToday)], 'on_loan'],
+    ['an approved loan spanning today', listed, [createRequest(RANGES.spansToday)], 'on_loan'],
+    ['an approved single-day loan today', listed, [createRequest(RANGES.todayOnly)], 'on_loan'],
     [
       'an approved loan starting tomorrow',
       listed,
-      [createLoan(RANGES.startsTomorrow)],
+      [createRequest(RANGES.startsTomorrow)],
       'available',
     ],
     [
       'a returned loan that ended yesterday',
       listed,
-      [createLoan(RANGES.endedYesterday, 'returned')],
+      [createRequest(RANGES.endedYesterday, 'returned')],
       'available',
     ],
     [
       'a pending request covering today',
       listed,
-      [createLoan(RANGES.spansToday, 'pending')],
+      [createRequest(RANGES.spansToday, 'pending')],
       'available',
     ],
     [
       'an overdue loan and a later one',
       listed,
-      [createLoan(RANGES.startsTomorrow), createLoan(RANGES.endedYesterday)],
+      [createRequest(RANGES.startsTomorrow), createRequest(RANGES.endedYesterday)],
       'overdue',
     ],
-  ] as const)('given %s, should return %s', (_label, listing, loans, expected) => {
-    const actual = deriveAvailability({ listing, loans, asOf: AS_OF });
+  ] as const)('given %s, should return %s', (_label, listing, requests, expected) => {
+    const actual = deriveAvailability({ listing, requests, asOf: AS_OF });
 
     expect(actual).toEqual(expected);
   });
+});
+
+describe('deriveAvailability and the approval overlap check', () => {
+  test.each(Object.entries(RANGES))(
+    'given an approved loan %s, should be unavailable today exactly when it blocks today',
+    (_name, range) => {
+      const today = { startDate: AS_OF, endDate: AS_OF };
+      const availability = deriveAvailability({
+        listing: { status: 'listed' },
+        requests: [createRequest(range)],
+        asOf: AS_OF,
+      });
+
+      const actual = availability !== 'available';
+      const expected = doRangesOverlap(blockedRange({ loan: range, asOf: AS_OF }), today);
+
+      expect(actual).toEqual(expected);
+    },
+  );
 });

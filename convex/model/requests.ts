@@ -1,5 +1,5 @@
 import { appError } from './errors.ts';
-import type { DateRange, IsoDate } from './time.ts';
+import { doRangesOverlap, type DateRange, type IsoDate } from './time.ts';
 
 export const DECLINE_REASONS = ['owner', 'overlap'] as const;
 export const CANCEL_REASONS = ['borrower', 'listing_removed', 'expired'] as const;
@@ -39,64 +39,84 @@ export type RequestChange = Exclude<RequestEvent, { status: 'pending' }>;
 
 export type Party = 'owner' | 'borrower';
 
+/** Who makes a change: a party to the request, or the system (cron, cascade, auto-decline). */
+export type Actor = Party | 'system';
+
 type TransitionRow = Readonly<{
   from: RequestStatus;
   to: RequestChange['status'];
   reason: Reason | undefined;
+  actor: Actor;
   notify: Party;
 }>;
 
-/** The only status changes a request can make, and who each one notifies. */
+/** The only status changes a request can make, who may make each, and who it notifies. */
 export const TRANSITIONS: readonly TransitionRow[] = [
-  { from: 'pending', to: 'approved', reason: undefined, notify: 'borrower' },
-  { from: 'pending', to: 'declined', reason: 'owner', notify: 'borrower' },
-  { from: 'pending', to: 'declined', reason: 'overlap', notify: 'borrower' },
-  { from: 'pending', to: 'cancelled', reason: 'borrower', notify: 'owner' },
-  { from: 'pending', to: 'cancelled', reason: 'listing_removed', notify: 'borrower' },
-  { from: 'pending', to: 'cancelled', reason: 'expired', notify: 'borrower' },
-  { from: 'approved', to: 'cancelled', reason: 'listing_removed', notify: 'borrower' },
-  { from: 'approved', to: 'returned', reason: undefined, notify: 'borrower' },
+  { from: 'pending', to: 'approved', reason: undefined, actor: 'owner', notify: 'borrower' },
+  { from: 'pending', to: 'declined', reason: 'owner', actor: 'owner', notify: 'borrower' },
+  { from: 'pending', to: 'declined', reason: 'overlap', actor: 'system', notify: 'borrower' },
+  { from: 'pending', to: 'cancelled', reason: 'borrower', actor: 'borrower', notify: 'owner' },
+  {
+    from: 'pending',
+    to: 'cancelled',
+    reason: 'listing_removed',
+    actor: 'system',
+    notify: 'borrower',
+  },
+  { from: 'pending', to: 'cancelled', reason: 'expired', actor: 'system', notify: 'borrower' },
+  {
+    from: 'approved',
+    to: 'cancelled',
+    reason: 'listing_removed',
+    actor: 'system',
+    notify: 'borrower',
+  },
+  { from: 'approved', to: 'returned', reason: undefined, actor: 'owner', notify: 'borrower' },
 ];
 
 const reasonOf = (event: RequestEvent): Reason | undefined =>
   'reason' in event ? event.reason : undefined;
 
-const findTransition = (from: RequestStatus, change: RequestChange) =>
-  TRANSITIONS.find(
-    (row) => row.from === from && row.to === change.status && row.reason === reasonOf(change),
-  );
+/** Matches table rows that enter the event's status for the event's reason. */
+const entersEvent =
+  (event: RequestEvent) =>
+  (row: TransitionRow): boolean =>
+    row.to === event.status && row.reason === reasonOf(event);
 
-/** True when the transition table allows this change from this status. */
-export const canTransition = (from: RequestStatus, change: RequestChange): boolean =>
-  findTransition(from, change) !== undefined;
+type TransitionInput = Readonly<{ from: RequestStatus; change: RequestChange; actor: Actor }>;
 
-/** The state after the change, at `at`. Throws CONFLICT when the table does not allow it. */
+/** True when the transition table lets this actor make this change from this status. */
+export const canTransition = ({ from, change, actor }: TransitionInput): boolean =>
+  TRANSITIONS.some((row) => row.from === from && row.actor === actor && entersEvent(change)(row));
+
+/**
+ * The state after `actor` makes the change at `now`. Throws CONFLICT when the table does not
+ * allow it.
+ */
 export const transition = (
   state: RequestState,
-  change: RequestChange,
-  at: number,
+  { change, actor, now }: Readonly<{ change: RequestChange; actor: Actor; now: number }>,
 ): RequestState => {
-  if (!canTransition(state.status, change)) throw appError('CONFLICT');
+  if (!canTransition({ from: state.status, change, actor })) throw appError('CONFLICT');
   switch (change.status) {
     case 'approved':
-      return { status: 'approved', approvedAt: at };
+      return { status: 'approved', approvedAt: now };
     case 'declined':
-      return { status: 'declined', declinedAt: at, reason: change.reason };
+      return { status: 'declined', declinedAt: now, reason: change.reason };
     case 'cancelled':
-      return { status: 'cancelled', cancelledAt: at, reason: change.reason };
+      return { status: 'cancelled', cancelledAt: now, reason: change.reason };
     case 'returned':
       // Already guaranteed by the table; repeated so the type narrows to the approved state.
       if (state.status !== 'approved') throw appError('CONFLICT');
-      return { status: 'returned', approvedAt: state.approvedAt, returnedAt: at };
+      return { status: 'returned', approvedAt: state.approvedAt, returnedAt: now };
   }
 };
 
 /** Who hears about a request entering this status: creation tells the owner. */
 export const selectRecipient = (event: RequestEvent): Party => {
   if (event.status === 'pending') return 'owner';
-  const row = TRANSITIONS.find(
-    ({ to, reason }) => to === event.status && reason === reasonOf(event),
-  );
+  const row = TRANSITIONS.find(entersEvent(event));
+  // Unreachable while every RequestChange has a table row; the test table pins that.
   if (row === undefined) throw new Error(`No transition enters ${event.status}`);
   return row.notify;
 };
@@ -118,33 +138,57 @@ export const reminderKey = ({
   date,
 }: Readonly<{ requestId: string; date: IsoDate }>): string => `reminder:${requestId}:${date}`;
 
-export type Loan = DateRange & Readonly<{ state: RequestState }>;
+/** A request with its dates. Only an approved request is a loan that blocks its tool. */
+export type DatedRequest = DateRange & Readonly<{ state: RequestState }>;
 
-/** The last day a loan blocks its tool: its end date, or today while it is not returned. */
+/**
+ * The last day an unreturned loan blocks its tool: its end date, or today once that has passed,
+ * because the tool is not back yet.
+ */
 export const effectiveEndDate = ({
+  range,
+  asOf,
+}: Readonly<{ range: DateRange; asOf: IsoDate }>): IsoDate =>
+  range.endDate < asOf ? asOf : range.endDate;
+
+/** The days an approved, unreturned loan blocks its tool, as of `asOf`. */
+export const blockedRange = ({
   loan,
   asOf,
-}: Readonly<{ loan: DateRange; asOf: IsoDate }>): IsoDate =>
-  loan.endDate < asOf ? asOf : loan.endDate;
+}: Readonly<{ loan: DateRange; asOf: IsoDate }>): DateRange => ({
+  startDate: loan.startDate,
+  endDate: effectiveEndDate({ range: loan, asOf }),
+});
 
 /** True for an approved, unreturned loan whose end date has passed. Due today is not overdue. */
-export const isOverdue = ({ loan, asOf }: Readonly<{ loan: Loan; asOf: IsoDate }>): boolean =>
-  loan.state.status === 'approved' && loan.endDate < asOf;
+export const isOverdue = ({
+  request,
+  asOf,
+}: Readonly<{ request: DatedRequest; asOf: IsoDate }>): boolean =>
+  request.state.status === 'approved' && request.endDate < asOf;
 
 /** The part of a tool's listing that availability depends on. */
 export type ListingStatus = Readonly<{ status: 'listed' | 'removed' }>;
 
 export type Availability = 'available' | 'on_loan' | 'overdue' | 'removed';
 
-/** A tool's availability on `asOf`, from its listing and its loans. Never stored. */
+/**
+ * A tool's availability on `asOf`, from its listing and its requests. Never stored. A loan
+ * blocks the tool on the same days the approval overlap check uses.
+ */
 export const deriveAvailability = ({
   listing,
-  loans,
+  requests,
   asOf,
-}: Readonly<{ listing: ListingStatus; loans: readonly Loan[]; asOf: IsoDate }>): Availability => {
+}: Readonly<{
+  listing: ListingStatus;
+  requests: readonly DatedRequest[];
+  asOf: IsoDate;
+}>): Availability => {
   if (listing.status === 'removed') return 'removed';
-  const active = loans.filter(({ state }) => state.status === 'approved');
-  if (active.some((loan) => isOverdue({ loan, asOf }))) return 'overdue';
-  if (active.some(({ startDate }) => startDate <= asOf)) return 'on_loan';
+  const loans = requests.filter(({ state }) => state.status === 'approved');
+  if (loans.some((request) => isOverdue({ request, asOf }))) return 'overdue';
+  const today = { startDate: asOf, endDate: asOf };
+  if (loans.some((loan) => doRangesOverlap(blockedRange({ loan, asOf }), today))) return 'on_loan';
   return 'available';
 };

@@ -1,10 +1,18 @@
 import { ESLint } from 'eslint';
 import { describe, expect, test } from 'vitest';
 
+const PURITY_RULES: ReadonlySet<string> = new Set([
+  'no-restricted-syntax',
+  'no-restricted-imports',
+]);
+
 const lintModelSource = async (source: string) => {
   const eslint = new ESLint();
   const [result] = await eslint.lintText(source, { filePath: 'convex/model/text.ts' });
-  return (result?.messages ?? []).map(({ ruleId }) => ruleId);
+  // Only the purity rules matter here; a probe may also trip unrelated style rules.
+  return (result?.messages ?? [])
+    .map(({ ruleId }) => ruleId)
+    .filter((ruleId) => ruleId !== null && PURITY_RULES.has(ruleId));
 };
 
 describe('convex/model purity lint', () => {
@@ -24,6 +32,25 @@ describe('convex/model purity lint', () => {
       'generated server code',
       "import { query } from '../_generated/server';\nexport const builder = query;\n",
       ['no-restricted-imports'],
+    ],
+    ['Date.now read by bracket', "export const now = Date['now']();\n", ['no-restricted-syntax']],
+    ['Date.now taken as a value', 'export const clock = Date.now;\n', ['no-restricted-syntax']],
+    ['performance.now()', 'export const now = performance.now();\n', ['no-restricted-syntax']],
+    ['globalThis.Date', 'export const now = globalThis.Date.now();\n', ['no-restricted-syntax']],
+    [
+      'the ctx-bound helpers in convex/lib',
+      "import { requireUser } from '../lib/auth';\nexport const check = requireUser;\n",
+      ['no-restricted-imports'],
+    ],
+    [
+      'a Convex function module',
+      "import { getCurrent } from '../users';\nexport const fn = getCurrent;\n",
+      ['no-restricted-imports'],
+    ],
+    [
+      'a sibling model module',
+      "import { parseText } from './text.ts';\nexport const parse = parseText;\n",
+      [],
     ],
     ['new Date with a timestamp', 'export const epoch = new Date(0);\n', []],
   ])(

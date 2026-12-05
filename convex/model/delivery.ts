@@ -2,7 +2,7 @@
 export const LEASE_MS = 15 * 60_000;
 
 /** Waits before attempts 2 to 5 of a notification delivery: 1, 5, 15 and 30 minutes. */
-export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000] as const;
+const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000] as const;
 
 /** Error codes recorded on a failed delivery. Never an error body or anything personal. */
 export const DELIVERY_ERROR_CODES = [
@@ -33,7 +33,10 @@ export type ClaimResult =
  * Claims a delivery for one send. `proceed` takes a lease; `busy` means another run holds a
  * live lease; `skip` means it was delivered, or Convex gave up on it.
  */
-export const claimDelivery = (delivery: Delivery, now: number): ClaimResult => {
+export const claimDelivery = (
+  delivery: Delivery,
+  { now }: Readonly<{ now: number }>,
+): ClaimResult => {
   switch (delivery.status) {
     case 'queued':
       return { decision: 'proceed', delivery: claim(delivery.attempts, now) };
@@ -62,7 +65,10 @@ export type CompleteResult =
  * Records that a send happened. A failed delivery still moves to delivered, because the send
  * really happened; an unclaimed one cannot be completed.
  */
-export const completeDelivery = (delivery: Delivery, now: number): CompleteResult => {
+export const completeDelivery = (
+  delivery: Delivery,
+  { now }: Readonly<{ now: number }>,
+): CompleteResult => {
   switch (delivery.status) {
     case 'claimed':
     case 'failed':
@@ -116,7 +122,5 @@ export type RetryDecision =
 /** What to do after `attempt` (counted from 1) failed with a retryable error. */
 export const nextRetryDelay = (attempt: number): RetryDecision => {
   const delayMs = RETRY_DELAYS_MS[attempt - 1];
-  return Number.isInteger(attempt) && attempt >= 1 && delayMs !== undefined
-    ? { action: 'retry', delayMs }
-    : { action: 'give_up' };
+  return delayMs === undefined ? { action: 'give_up' } : { action: 'retry', delayMs };
 };

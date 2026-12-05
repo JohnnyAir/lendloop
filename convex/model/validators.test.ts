@@ -13,7 +13,6 @@ import {
 const PARSERS = [
   ['parseToolName', parseToolName, TOOL_NAME_MAX],
   ['parseToolDescription', parseToolDescription, TOOL_DESCRIPTION_MAX],
-  ['parseRequestNote', parseRequestNote, REQUEST_NOTE_MAX],
 ] as const;
 
 describe.each(PARSERS)('%s', (_name, parse, max) => {
@@ -57,6 +56,26 @@ describe('isCondition', () => {
     ['broken', false],
   ])('given %j, should return %s', (value, expected) => {
     const actual = isCondition(value);
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('parseRequestNote', () => {
+  test.each([
+    ['no note', undefined, { ok: true, value: undefined }],
+    ['a blank note', '   ', { ok: true, value: undefined }],
+    ['a note with surrounding spaces', '  Back by six  ', { ok: true, value: 'Back by six' }],
+    [
+      'a note at the limit',
+      'a'.repeat(REQUEST_NOTE_MAX),
+      { ok: true, value: 'a'.repeat(REQUEST_NOTE_MAX) },
+    ],
+    ['a note one over the limit', 'a'.repeat(REQUEST_NOTE_MAX + 1), { ok: false }],
+    ['a note with a header injection', 'Hi\r\nBcc: x@example.com', { ok: false }],
+    ['a note with a bidi override', 'Hi\u202e', { ok: false }],
+  ])('given %s, should return %j', (_label, value, expected) => {
+    const actual = parseRequestNote(value);
 
     expect(actual).toEqual(expected);
   });

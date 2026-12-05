@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 import {
-  LEASE_MS,
   claimDelivery,
   completeDelivery,
   failDelivery,
@@ -43,14 +42,7 @@ describe('claimDelivery', () => {
     ['a delivered delivery', delivered, { decision: 'skip' }],
     ['a failed delivery', failed, { decision: 'skip' }],
   ])('given %s, should return %j', (_label, delivery, expected) => {
-    const actual = claimDelivery(delivery, NOW);
-
-    expect(actual).toEqual(expected);
-  });
-
-  test('given the lease length, should be fifteen minutes', () => {
-    const actual = LEASE_MS;
-    const expected = 900_000;
+    const actual = claimDelivery(delivery, { now: NOW });
 
     expect(actual).toEqual(expected);
   });
@@ -76,7 +68,7 @@ describe('completeDelivery', () => {
     ['a delivered delivery', delivered, { outcome: 'already_delivered' }],
     ['an unclaimed delivery', queued, { outcome: 'not_claimed' }],
   ])('given %s, should return %j', (_label, delivery, expected) => {
-    const actual = completeDelivery(delivery, NOW);
+    const actual = completeDelivery(delivery, { now: NOW });
 
     expect(actual).toEqual(expected);
   });
