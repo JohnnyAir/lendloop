@@ -175,6 +175,15 @@ export const isOverdue = ({
 }: Readonly<{ request: DatedRequest; asOf: IsoDate }>): boolean =>
   request.state.status === 'approved' && request.endDate < asOf;
 
+/** Stored statuses of a loan: a request becomes a loan once approved. */
+export const LOAN_STATUSES = ['approved', 'returned'] as const;
+
+export type LoanStatus = (typeof LOAN_STATUSES)[number];
+
+/** True for a stored loan status. */
+export const isLoanStatus = (value: string): value is LoanStatus =>
+  (LOAN_STATUSES as readonly string[]).includes(value);
+
 export const LOAN_PHASES = ['upcoming', 'on_loan', 'overdue', 'returned'] as const;
 
 export type LoanPhase = (typeof LOAN_PHASES)[number];

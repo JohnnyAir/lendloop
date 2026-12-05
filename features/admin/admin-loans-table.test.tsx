@@ -3,8 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Id } from '@/convex/_generated/dataModel';
 import { findAxeViolations } from '@/lib/axe.test-helpers';
-import { AdminLoansTable } from './admin-loans-table';
-import type { AdminLoan } from './labels';
+import { AdminLoansTable, type AdminLoan } from './admin-loans-table';
 
 afterEach(cleanup);
 

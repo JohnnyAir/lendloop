@@ -4,15 +4,11 @@ import { useState } from 'react';
 import { usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { PAGE_SIZE_MAX } from '@/convex/lib/paging';
+import { isLoanStatus, type LoanStatus } from '@/convex/model/requests';
 import { toLocalDate } from '@/convex/model/time';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { toListState } from '@/features/lists/list-state';
 import { AdminLoansTable } from './admin-loans-table';
-
-type LoanStatus = 'approved' | 'returned';
-
-const isLoanStatus = (value: string): value is LoanStatus =>
-  value === 'approved' || value === 'returned';
 
 /** Every current or returned loan, for admins. */
 export const AdminLoans = () => {

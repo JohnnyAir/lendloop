@@ -150,28 +150,37 @@ describe('admin.removeTool', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a loan in progress, a pending request and a later loan, should keep the loan in progress and cancel the rest', async () => {
+  test('given loans in progress and overdue, a pending request and a later loan, should keep the started loans, cancel the rest and notify once for each', async () => {
     const s = await setup();
     const inProgress = await insertRequest(s, { from: -1, to: 1, state: APPROVED });
+    const overdue = await insertRequest(s, { from: -9, to: -2, state: APPROVED });
     const later = await insertRequest(s, { from: 5, to: 6, state: APPROVED });
     const pending = await insertRequest(s, { from: 3, to: 4, state: { status: 'pending' } });
     await s.admin.as.mutation(api.admin.removeTool, { toolId: s.toolId });
 
-    const statusOf = async (id: Id<'borrowRequests'>) => {
+    const outcomeFor = async (id: Id<'borrowRequests'>) => {
       const row = await s.t.run((ctx) => ctx.db.get('borrowRequests', id));
-      return row?.state.status === 'cancelled'
-        ? `cancelled:${row.state.reason}`
-        : row?.state.status;
+      const events = await s.t.run((ctx) =>
+        ctx.db
+          .query('automationEvents')
+          .withIndex('by_request', (q) => q.eq('requestId', id))
+          .collect(),
+      );
+      const status =
+        row?.state.status === 'cancelled' ? `cancelled:${row.state.reason}` : row?.state.status;
+      return { status, notifications: events.length };
     };
     const actual = {
-      inProgress: await statusOf(inProgress),
-      later: await statusOf(later),
-      pending: await statusOf(pending),
+      inProgress: await outcomeFor(inProgress),
+      overdue: await outcomeFor(overdue),
+      later: await outcomeFor(later),
+      pending: await outcomeFor(pending),
     };
     const expected = {
-      inProgress: 'approved',
-      later: 'cancelled:listing_removed',
-      pending: 'cancelled:listing_removed',
+      inProgress: { status: 'approved', notifications: 0 },
+      overdue: { status: 'approved', notifications: 0 },
+      later: { status: 'cancelled:listing_removed', notifications: 1 },
+      pending: { status: 'cancelled:listing_removed', notifications: 1 },
     };
 
     expect(actual).toEqual(expected);
@@ -189,13 +198,11 @@ describe('admin.removeTool', () => {
 });
 
 describe('admin.listLoans', () => {
-  test('given returned loans, should report them as returned', async () => {
+  test('given returned loans, should list the latest ended first, each as returned', async () => {
     const s = await setup();
-    await insertRequest(s, {
-      from: -9,
-      to: -8,
-      state: { status: 'returned', approvedAt: 0, returnedAt: 0 },
-    });
+    const returned = { status: 'returned', approvedAt: 0, returnedAt: 0 } as const;
+    const older = await insertRequest(s, { from: -22, to: -20, state: returned });
+    const newer = await insertRequest(s, { from: -9, to: -8, state: returned });
 
     const actual = (
       await s.admin.as.query(api.admin.listLoans, {
@@ -203,8 +210,29 @@ describe('admin.listLoans', () => {
         asOf: today,
         paginationOpts: PAGE,
       })
+    ).page.map(({ requestId, phase }) => ({ requestId, phase }));
+    const expected = [
+      { requestId: newer, phase: 'returned' },
+      { requestId: older, phase: 'returned' },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given current loans, should report upcoming, on-loan and overdue phases', async () => {
+    const s = await setup();
+    await insertRequest(s, { from: -9, to: -2, state: APPROVED });
+    await insertRequest(s, { from: -1, to: 1, state: APPROVED });
+    await insertRequest(s, { from: 3, to: 4, state: APPROVED });
+
+    const actual = (
+      await s.admin.as.query(api.admin.listLoans, {
+        status: 'approved',
+        asOf: today,
+        paginationOpts: PAGE,
+      })
     ).page.map(({ phase }) => phase);
-    const expected = ['returned'];
+    const expected = ['overdue', 'on_loan', 'upcoming'];
 
     expect(actual).toEqual(expected);
   });

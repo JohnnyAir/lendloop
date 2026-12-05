@@ -9,6 +9,7 @@ import {
   deriveAvailability,
   blockedRange,
   effectiveEndDate,
+  isLoanStatus,
   isOverdue,
   loanPhase,
   doesLoanBlock,
@@ -219,6 +220,19 @@ describe('isOverdue', () => {
     ],
   ])('given %s, should return %s', (_label, request, expected) => {
     const actual = isOverdue({ request, asOf: AS_OF });
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('isLoanStatus', () => {
+  test.each([
+    ['approved', true],
+    ['returned', true],
+    ['pending', false],
+    ['', false],
+  ])('given %j, should return %s', (value, expected) => {
+    const actual = isLoanStatus(value);
 
     expect(actual).toEqual(expected);
   });

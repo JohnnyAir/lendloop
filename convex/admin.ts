@@ -5,12 +5,13 @@ import type { Doc, Id } from './_generated/dataModel';
 import { literals, roleValidator } from './schema.ts';
 import { adminMutation, adminQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
+import { firstNameOf } from './lib/users.ts';
 import { toStoredRange } from './lib/requests.ts';
 import { requireIsoDate } from './lib/time.ts';
 import { removeListing } from './lib/tools.ts';
 import type { Delivery } from './model/delivery.ts';
 import { appError } from './model/errors.ts';
-import { LOAN_PHASES, loanPhase } from './model/requests.ts';
+import { LOAN_PHASES, LOAN_STATUSES, loanPhase } from './model/requests.ts';
 import { toLocalDate, type IsoDate } from './model/time.ts';
 import { isTrustedLender, parseEmail } from './model/users.ts';
 
@@ -64,9 +65,6 @@ export const removeTool = adminMutation({
   },
 });
 
-/** Loan statuses: a request becomes a loan once approved. */
-const LOAN_STATUSES = ['approved', 'returned'] as const;
-
 /** The status of a loan's latest notification or reminder, or `none` when it has none yet. */
 const LAST_DELIVERY_STATUSES = [
   'none',
@@ -86,13 +84,6 @@ const adminLoanValidator = v.object({
   phase: literals(LOAN_PHASES),
   lastDeliveryStatus: literals(LAST_DELIVERY_STATUSES),
 });
-
-const firstNameOf = async (ctx: QueryCtx, userId: Id<'users'>) => {
-  const user = await ctx.db.get('users', userId);
-  // Users are never deleted, so a missing party means corrupt data.
-  if (user === null) throw new Error('Loan party not found');
-  return { firstName: user.firstName };
-};
 
 const lastDeliveryStatus = async (
   ctx: QueryCtx,

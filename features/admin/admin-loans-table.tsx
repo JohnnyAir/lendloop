@@ -1,3 +1,5 @@
+import type { FunctionReturnType } from 'convex/server';
+import type { api } from '@/convex/_generated/api';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -10,7 +12,9 @@ import {
 } from '@/components/ui/table';
 import type { ListState } from '@/features/lists/list-state';
 import { LoadMoreButton } from '@/features/lists/load-more-button';
-import { DELIVERY_LABELS, LOAN_PHASE_BADGES, type AdminLoan } from './labels';
+import { DELIVERY_LABELS, LOAN_PHASE_BADGES } from './labels';
+
+export type AdminLoan = FunctionReturnType<typeof api.admin.listLoans>['page'][number];
 
 const SKELETON_KEYS = ['a', 'b', 'c'] as const;
 

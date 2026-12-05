@@ -230,6 +230,17 @@ describe('public Convex functions', () => {
 
     expect(actual).toEqual(expected);
   });
+
+  test('given the privileged-argument allow-list, should name only arguments that exist', async () => {
+    const leaks = new Set(
+      (await listPublicFunctions()).flatMap(({ name, args }) => auditArgs(name, args)),
+    );
+
+    const actual = [...ALLOWED_PRIVILEGED_ARGS].filter((entry) => !leaks.has(entry));
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
 });
 
 /** The args JSON Convex exports for a function declared with these args. */
