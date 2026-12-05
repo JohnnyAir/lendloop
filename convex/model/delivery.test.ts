@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   claimDelivery,
+  classifyResponse,
   completeDelivery,
   failDelivery,
   nextRetryDelay,
@@ -65,8 +66,13 @@ describe('completeDelivery', () => {
       failed,
       { outcome: 'delivered', delivery: { status: 'delivered', attempts: 5, deliveredAt: NOW } },
     ],
-    ['a delivered delivery', delivered, { outcome: 'already_delivered' }],
+    ['a delivered delivery', delivered, { outcome: 'already_delivered', delivery: delivered }],
     ['an unclaimed delivery', queued, { outcome: 'not_claimed' }],
+    [
+      'a failed delivery no run claimed',
+      { status: 'failed', attempts: 0, failedAt: NOW - 10, errorCode: 'config_missing' } as const,
+      { outcome: 'not_claimed' },
+    ],
   ])('given %s, should return %j', (_label, delivery, expected) => {
     const actual = completeDelivery(delivery, { now: NOW });
 
@@ -114,6 +120,29 @@ describe('nextRetryDelay', () => {
     [Number.NaN, { action: 'give_up' }],
   ])('given failed attempt %s, should return %j', (attempt, expected) => {
     const actual = nextRetryDelay(attempt);
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('classifyResponse', () => {
+  test.each([
+    [200, { kind: 'sent' }],
+    [204, { kind: 'sent' }],
+    [299, { kind: 'sent' }],
+    [429, { kind: 'retryable', errorCode: 'rate_limited' }],
+    [500, { kind: 'retryable', errorCode: 'http_5xx' }],
+    [503, { kind: 'retryable', errorCode: 'http_5xx' }],
+    [599, { kind: 'retryable', errorCode: 'http_5xx' }],
+    [400, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [401, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [404, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [499, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [302, { kind: 'permanent', errorCode: 'http_unexpected' }],
+    [199, { kind: 'permanent', errorCode: 'http_unexpected' }],
+    [0, { kind: 'permanent', errorCode: 'http_unexpected' }],
+  ])('given status %s, should return %j', (status, expected) => {
+    const actual = classifyResponse(status);
 
     expect(actual).toEqual(expected);
   });

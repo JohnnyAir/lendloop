@@ -64,6 +64,10 @@ export const parseDateRange = ({
   return start === null || end === null ? null : { startDate: start, endDate: end };
 };
 
+/** Whole days from `from` to `to`; negative when `to` is earlier. */
+export const daysBetween = (from: IsoDate, to: IsoDate): number =>
+  Math.round((toUtcMs(to) - toUtcMs(from)) / DAY_MS);
+
 /** True when two inclusive date ranges share at least one day. */
 export const doRangesOverlap = (a: DateRange, b: DateRange): boolean =>
   a.startDate <= b.endDate && b.startDate <= a.endDate;

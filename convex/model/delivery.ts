@@ -1,7 +1,10 @@
 /** How long a claimed delivery is held before another run may claim it. */
 export const LEASE_MS = 15 * 60_000;
 
-/** Waits before attempts 2 to 5 of a notification delivery: 1, 5, 15 and 30 minutes. */
+/**
+ * Waits before attempts 2 to 5 of a notification delivery: 1, 5, 15 and 30 minutes. Five
+ * attempts in all, spread over longer than a lease, so a `busy` answer is retried after it ends.
+ */
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000] as const;
 
 /** Error codes recorded on a failed delivery. Never an error body or anything personal. */
@@ -9,8 +12,11 @@ export const DELIVERY_ERROR_CODES = [
   'network_error',
   'http_4xx',
   'http_5xx',
+  'http_unexpected',
   'rate_limited',
   'lease_expired',
+  'config_missing',
+  'data_missing',
 ] as const;
 
 export type DeliveryErrorCode = (typeof DELIVERY_ERROR_CODES)[number];
@@ -56,14 +62,15 @@ const claim = (attempts: number, now: number): Delivery => ({
   leaseUntil: now + LEASE_MS,
 });
 
+type DeliveredDelivery = Extract<Delivery, { status: 'delivered' }>;
+
 export type CompleteResult =
-  | Readonly<{ outcome: 'delivered'; delivery: Delivery }>
-  | Readonly<{ outcome: 'already_delivered' }>
+  | Readonly<{ outcome: 'delivered' | 'already_delivered'; delivery: DeliveredDelivery }>
   | Readonly<{ outcome: 'not_claimed' }>;
 
 /**
- * Records that a send happened. A failed delivery still moves to delivered, because the send
- * really happened; an unclaimed one cannot be completed.
+ * Records that a send happened. A failed delivery that n8n had claimed still moves to
+ * delivered, because the send really happened; one no run ever claimed cannot be completed.
  */
 export const completeDelivery = (
   delivery: Delivery,
@@ -71,17 +78,20 @@ export const completeDelivery = (
 ): CompleteResult => {
   switch (delivery.status) {
     case 'claimed':
+      return deliver(delivery.attempts, now);
     case 'failed':
-      return {
-        outcome: 'delivered',
-        delivery: { status: 'delivered', attempts: delivery.attempts, deliveredAt: now },
-      };
+      return delivery.attempts > 0 ? deliver(delivery.attempts, now) : { outcome: 'not_claimed' };
     case 'delivered':
-      return { outcome: 'already_delivered' };
+      return { outcome: 'already_delivered', delivery };
     case 'queued':
       return { outcome: 'not_claimed' };
   }
 };
+
+const deliver = (attempts: number, now: number): CompleteResult => ({
+  outcome: 'delivered',
+  delivery: { status: 'delivered', attempts, deliveredAt: now },
+});
 
 export type FailResult =
   | Readonly<{ outcome: 'failed'; delivery: Delivery }>
@@ -123,4 +133,21 @@ export type RetryDecision =
 export const nextRetryDelay = (attempt: number): RetryDecision => {
   const delayMs = RETRY_DELAYS_MS[attempt - 1];
   return delayMs === undefined ? { action: 'give_up' } : { action: 'retry', delayMs };
+};
+
+export type SendOutcome =
+  | Readonly<{ kind: 'sent' }>
+  | Readonly<{ kind: 'retryable'; errorCode: 'http_5xx' | 'rate_limited' | 'network_error' }>
+  | Readonly<{ kind: 'permanent'; errorCode: 'http_4xx' | 'http_unexpected' }>;
+
+/**
+ * What a webhook response status means for a delivery. A 2xx means n8n sent the email; 429 and
+ * 5xx are worth retrying; any other status, such as 401 on a bad signature, will not change.
+ */
+export const classifyResponse = (status: number): SendOutcome => {
+  if (status >= 200 && status < 300) return { kind: 'sent' };
+  if (status === 429) return { kind: 'retryable', errorCode: 'rate_limited' };
+  if (status >= 500 && status < 600) return { kind: 'retryable', errorCode: 'http_5xx' };
+  if (status >= 400 && status < 500) return { kind: 'permanent', errorCode: 'http_4xx' };
+  return { kind: 'permanent', errorCode: 'http_unexpected' };
 };

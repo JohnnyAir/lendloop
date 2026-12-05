@@ -461,9 +461,10 @@ signature.
   - A reminder for a loan that is no longer overdue returns `skip`.
   - An unknown `eventKey` returns `404`.
 - `POST /n8n/deliveries/complete` with body `{ eventKey }` marks a `claimed`
-  or `failed` event `delivered`. Completing an event that is already delivered
-  returns `200` with the same record. Completing a `queued` event, which no run
-  has claimed, returns `409`.
+  event, or a `failed` one that a run had claimed, `delivered`. Completing an
+  event that is already delivered returns `200` with the same record.
+  Completing an event no run has claimed (`queued`, or `failed` with no
+  attempts) returns `409`.
 - `POST /n8n/workflow-failures` with body
   `{ executionId, workflowName, failedNode, errorCode }`. It is idempotent on
   `executionId`.
@@ -890,7 +891,7 @@ Acceptance criteria:
       leaves the event for n8n to complete.
 - [ ] Enqueuing the same key twice creates no second row.
 - [ ] A missing `N8N_WEBHOOK_SECRET` fails closed and records `failed` with
-      `CONFIG_MISSING`, never `delivered`.
+      `config_missing`, never `delivered`.
 
 ### T12: Convex HTTP endpoints for n8n (M)
 
@@ -908,7 +909,7 @@ Acceptance criteria:
       the reminder is delivered. A claim with an expired lease returns
       `proceed`. A claim with a live lease returns `busy`. Completing twice
       leaves one record. Completing a `queued` event returns `409`, and
-      completing a `failed` one marks it `delivered`.
+      completing a `failed` one that n8n had claimed marks it `delivered`.
 - [ ] A loan due today is not in the overdue list, and a loan that is no longer
       overdue gets `skip`.
 - [ ] Claiming a `failed` event returns `skip`. A reused `executionId` with a

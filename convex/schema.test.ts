@@ -1,6 +1,8 @@
 import type { Infer } from 'convex/values';
 import { describe, expectTypeOf, test } from 'vitest';
+import type { payloadValidator } from './automation.ts';
 import type { Delivery } from './model/delivery.ts';
+import type { NotificationPayload } from './model/notifications.ts';
 import type { Availability, RemovalReason, RequestEvent, RequestState } from './model/requests.ts';
 import type { Category, Condition } from './model/validators.ts';
 import type {
@@ -28,5 +30,7 @@ describe('schema validators', () => {
     expectTypeOf<RequestEvent>().toExtend<Infer<typeof requestEventValidator>>();
     expectTypeOf<Infer<typeof deliveryValidator>>().toExtend<Delivery>();
     expectTypeOf<Delivery>().toExtend<Infer<typeof deliveryValidator>>();
+    expectTypeOf<Infer<typeof payloadValidator>>().toExtend<NotificationPayload>();
+    expectTypeOf<NotificationPayload>().toExtend<Infer<typeof payloadValidator>>();
   });
 });
