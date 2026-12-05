@@ -1,13 +1,14 @@
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v, type Infer } from 'convex/values';
 import { internal } from './_generated/api';
-import type { Doc, Id } from './_generated/dataModel';
+import type { Doc } from './_generated/dataModel';
 import { internalMutation, type QueryCtx } from './_generated/server';
 import { categoryValidator, requestStateValidator } from './schema.ts';
 import { requireRequestParty } from './lib/auth.ts';
 import { userMutation, userQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
 import { requireIsoDate } from './lib/time.ts';
+import { firstNameOf } from './lib/users.ts';
 import { enforceRateLimit } from './lib/rateLimits.ts';
 import {
   applySystemChange,
@@ -144,14 +145,6 @@ const toRequestView = async (
     ...(request.note === undefined ? {} : { note: request.note }),
     state: request.state,
   };
-};
-
-/** The other party's first name: the only detail one party sees of the other. */
-const firstNameOf = async (ctx: QueryCtx, userId: Id<'users'>) => {
-  const user = await ctx.db.get('users', userId);
-  // Users are never deleted, so a missing party means corrupt data.
-  if (user === null) throw new Error('Request party not found');
-  return { firstName: user.firstName };
 };
 
 const partyValidator = v.object({ firstName: v.string() });

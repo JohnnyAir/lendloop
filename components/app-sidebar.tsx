@@ -2,7 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { HammerIcon, InboxIcon, LayoutDashboardIcon, PackageIcon, SendIcon } from 'lucide-react';
+import { useQuery } from 'convex/react';
+import {
+  HammerIcon,
+  InboxIcon,
+  LayoutDashboardIcon,
+  PackageIcon,
+  SendIcon,
+  ShieldIcon,
+} from 'lucide-react';
+import { api } from '@/convex/_generated/api';
 import {
   Sidebar,
   SidebarContent,
@@ -23,9 +32,14 @@ const APP_NAV = [
   { href: '/app/incoming', label: 'Incoming requests', icon: InboxIcon },
 ] as const;
 
+/** Shown only to admins. Hiding it is a courtesy: every admin function checks the role. */
+const ADMIN_NAV = [{ href: '/app/admin', label: 'Admin', icon: ShieldIcon }] as const;
+
 /** Signed-in navigation. Sits below the site header, which stays on top. */
 export const AppSidebar = () => {
   const pathname = usePathname();
+  const isAdmin = useQuery(api.users.getCurrent)?.role === 'admin';
+  const nav = isAdmin ? [...APP_NAV, ...ADMIN_NAV] : APP_NAV;
   return (
     <Sidebar className="top-14 h-[calc(100svh-3.5rem)]">
       <SidebarContent>
@@ -33,7 +47,7 @@ export const AppSidebar = () => {
           <SidebarGroupLabel>LendLoop</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {APP_NAV.map(({ href, label, icon: Icon }) => (
+              {nav.map(({ href, label, icon: Icon }) => (
                 <SidebarMenuItem key={href}>
                   <SidebarMenuButton asChild isActive={pathname === href}>
                     <Link href={href} aria-current={pathname === href ? 'page' : undefined}>
