@@ -8,13 +8,29 @@ const CONTROL_CHARACTERS =
 /** True when the text has a control character, a line separator or a bidi control. */
 export const hasControlCharacters = (value: string): boolean => CONTROL_CHARACTERS.test(value);
 
+export type TextCheck =
+  | Readonly<{ ok: true; value: string }>
+  | Readonly<{ ok: false; reason: 'empty' | 'too_long' | 'control_characters' }>;
+
 /**
- * Trimmed single-line text, or null when it is empty, longer than `max` UTF-16 code units or has a
- * control character.
+ * Trimmed single-line text, or why it is not acceptable: empty, longer than `max` UTF-16 code
+ * units, or holding a control character.
  */
-export const parseText = (value: string | undefined, { max }: Readonly<{ max: number }>) => {
+export const checkText = (
+  value: string | undefined,
+  { max }: Readonly<{ max: number }>,
+): TextCheck => {
   const trimmed = value?.trim() ?? '';
-  return trimmed === '' || trimmed.length > max || hasControlCharacters(trimmed) ? null : trimmed;
+  if (trimmed === '') return { ok: false, reason: 'empty' };
+  if (trimmed.length > max) return { ok: false, reason: 'too_long' };
+  if (hasControlCharacters(trimmed)) return { ok: false, reason: 'control_characters' };
+  return { ok: true, value: trimmed };
+};
+
+/** Trimmed single-line text, or null when `checkText` rejects it. */
+export const parseText = (value: string | undefined, { max }: Readonly<{ max: number }>) => {
+  const checked = checkText(value, { max });
+  return checked.ok ? checked.value : null;
 };
 
 export type OptionalText =
@@ -28,7 +44,7 @@ export const parseOptionalText = (
   value: string | undefined,
   { max }: Readonly<{ max: number }>,
 ): OptionalText => {
-  if ((value?.trim() ?? '') === '') return { ok: true, value: undefined };
-  const parsed = parseText(value, { max });
-  return parsed === null ? { ok: false } : { ok: true, value: parsed };
+  const checked = checkText(value, { max });
+  if (checked.ok) return checked;
+  return checked.reason === 'empty' ? { ok: true, value: undefined } : { ok: false };
 };
