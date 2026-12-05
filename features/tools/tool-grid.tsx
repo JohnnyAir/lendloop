@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { BorrowDialog } from '@/features/requests/borrow-dialog';
 import { AVAILABILITY_BADGES } from './availability';
 import { CATEGORY_LABELS } from './categories';
 import { CONDITION_LABELS } from './conditions';
@@ -70,6 +71,17 @@ const ToolCard = ({ tool }: Readonly<{ tool: ListedTool }>) => {
           {tool.isMine ? 'Your listing' : `Lent by ${tool.owner.firstName}`}
         </span>
         {tool.owner.isTrustedLender && <Badge variant="outline">Trusted Lender</Badge>}
+        {!tool.isMine && (
+          <BorrowDialog
+            toolId={tool.toolId}
+            name={tool.name}
+            trigger={
+              <Button size="sm" className="ml-auto">
+                Borrow<span className="sr-only"> {tool.name}</span>
+              </Button>
+            }
+          />
+        )}
       </CardFooter>
     </Card>
   );

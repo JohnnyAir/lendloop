@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { HammerIcon, LayoutDashboardIcon, PackageIcon } from 'lucide-react';
+import { HammerIcon, InboxIcon, LayoutDashboardIcon, PackageIcon, SendIcon } from 'lucide-react';
 import {
   Sidebar,
   SidebarContent,
@@ -19,6 +19,8 @@ const APP_NAV = [
   { href: '/app', label: 'Dashboard', icon: LayoutDashboardIcon },
   { href: '/app/tools', label: 'Browse tools', icon: HammerIcon },
   { href: '/app/listings', label: 'My listings', icon: PackageIcon },
+  { href: '/app/requests', label: 'My requests', icon: SendIcon },
+  { href: '/app/incoming', label: 'Incoming requests', icon: InboxIcon },
 ] as const;
 
 /** Signed-in navigation. Sits below the site header, which stays on top. */

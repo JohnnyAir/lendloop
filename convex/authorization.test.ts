@@ -45,6 +45,7 @@ const sampleArgs = ({
   'requests:markReturned': { requestId },
   'requests:listMine': { paginationOpts: PAGE },
   'requests:listIncoming': { paginationOpts: PAGE },
+  'requests:bookedRanges': { toolId, asOf: '2027-01-10' },
 });
 
 /** A real tool and request, so id validators accept the sample arguments. */
