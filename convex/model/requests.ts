@@ -170,7 +170,9 @@ export const isOverdue = ({
 /** The part of a tool's listing that availability depends on. */
 export type ListingStatus = Readonly<{ status: 'listed' | 'removed' }>;
 
-export type Availability = 'available' | 'on_loan' | 'overdue' | 'removed';
+export const AVAILABILITIES = ['available', 'on_loan', 'overdue', 'removed'] as const;
+
+export type Availability = (typeof AVAILABILITIES)[number];
 
 /**
  * A tool's availability on `asOf`, from its listing and its requests. Never stored. A loan

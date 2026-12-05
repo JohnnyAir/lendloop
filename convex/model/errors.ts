@@ -8,6 +8,8 @@ export const ERROR_CODES = [
   'NOT_FOUND',
   'INVALID_INPUT',
   'CONFLICT',
+  'RATE_LIMITED',
+  'LOAN_ACTIVE',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

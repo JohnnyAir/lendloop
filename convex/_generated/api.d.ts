@@ -17,8 +17,16 @@ import type * as admin from "../admin.js";
 import type * as env from "../env.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_functions from "../lib/functions.js";
+import type * as lib_rateLimits from "../lib/rateLimits.js";
+import type * as lib_tools from "../lib/tools.js";
+import type * as model_delivery from "../model/delivery.js";
 import type * as model_errors from "../model/errors.js";
+import type * as model_requests from "../model/requests.js";
+import type * as model_text from "../model/text.js";
+import type * as model_time from "../model/time.js";
 import type * as model_users from "../model/users.js";
+import type * as model_validators from "../model/validators.js";
+import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
 /**
@@ -34,8 +42,16 @@ declare const fullApi: ApiFromModules<{
   env: typeof env;
   "lib/auth": typeof lib_auth;
   "lib/functions": typeof lib_functions;
+  "lib/rateLimits": typeof lib_rateLimits;
+  "lib/tools": typeof lib_tools;
+  "model/delivery": typeof model_delivery;
   "model/errors": typeof model_errors;
+  "model/requests": typeof model_requests;
+  "model/text": typeof model_text;
+  "model/time": typeof model_time;
   "model/users": typeof model_users;
+  "model/validators": typeof model_validators;
+  tools: typeof tools;
   users: typeof users;
 }>;
 export declare const api: FilterApi<

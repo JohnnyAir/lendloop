@@ -37,7 +37,7 @@ Out of scope until someone asks for it (YAGNI):
 | UI            | Tailwind CSS v4, shadcn/ui components and blocks, `lucide-react` icons | Project decision; accessible Radix primitives, owned code |
 | Forms         | `react-hook-form` + `zod` through the shadcn form pattern              | Form UX only; schemas built from the shared domain rules  |
 | Auth          | Clerk (`@clerk/nextjs`) with the Convex JWT integration                | Brief                                                     |
-| Data          | Convex (`convex`, `convex-helpers`, `@convex-dev/rate-limiter`)        | Brief; transactions, scheduler, crons, HTTP actions       |
+| Data          | Convex (`convex`, `convex-helpers`, including its rate limiter)        | Brief; transactions, scheduler, crons, HTTP actions       |
 | Automation    | n8n 2.x, self-hosted in Docker                                         | Brief                                                     |
 | Local email   | Mailpit (Docker)                                                       | Real SMTP path; nothing leaves the machine                |
 | Tests         | Vitest, `convex-test`, Testing Library, Playwright smoke with axe      | Testing guide                                             |
@@ -234,7 +234,10 @@ Nothing is defined twice.
    - Every n8n → Convex call is a `POST`, so all of its input, including the
      paging cursor, is inside the signed body. The endpoints reject query
      strings.
-10. **Rate limits.** These use `@convex-dev/rate-limiter`.
+10. **Rate limits.** These use the table-based rate limiter in
+    `convex-helpers/server/rateLimit` (`convex/lib/rateLimits.ts`). The
+    `@convex-dev/rate-limiter` component would need a deployment to generate
+    its bindings, and the helper gives the same token buckets.
     - Tool creation: 20 per hour per user. Request creation: 10 per hour per
       user.
     - n8n endpoints count only calls whose signature verified, per endpoint:
@@ -291,7 +294,7 @@ Index: `by_token` (`tokenIdentifier`).
 | `listing`     | `{ status: 'listed' } \| { status: 'removed'; removedBy; removedAt; reason: 'owner_removed' \| 'admin_removed' }` | A union, not flags           |
 | `updatedAt`   | number                                                                                                            |                              |
 
-Indexes: `by_owner` (`ownerId`), `by_listing_category` (`listing.status`,
+Indexes: `by_owner_listing` (`ownerId`, `listing.status`), `by_listing_category` (`listing.status`,
 `category`).
 
 ### `borrowRequests` (a request becomes a loan when approved)

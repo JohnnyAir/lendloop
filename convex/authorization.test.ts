@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { makeFunctionReference } from 'convex/server';
 import { v, type PropertyValidators, type ValidatorJSON } from 'convex/values';
+import type { Id } from './_generated/dataModel';
 import { publicQuery } from './lib/functions.ts';
 import { createTest, modules, outcomeOf } from './test.setup.ts';
 
@@ -9,13 +10,52 @@ import { createTest, modules, outcomeOf } from './test.setup.ts';
  * Public functions that need no signed-in user, each with the reason. Everything else that
  * is public must reject a signed-out caller before it reads anything.
  */
-const PUBLIC_BY_DESIGN: ReadonlySet<string> = new Set<string>([]);
+const PUBLIC_BY_DESIGN: ReadonlySet<string> = new Set<string>([
+  // The public page: names and categories of available tools only.
+  'tools:listPublic',
+]);
+
+type Fixtures = Readonly<{ toolId: Id<'tools'> }>;
+
+const PAGE = { numItems: 10, cursor: null };
+const TOOL_FIELDS = {
+  name: 'Drill',
+  category: 'power_tools',
+  condition: 'good',
+  description: 'Cordless',
+};
 
 /** Valid arguments for each public function, so the auth check is reached. */
-const SAMPLE_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
+const sampleArgs = ({ toolId }: Fixtures): Readonly<Record<string, Record<string, unknown>>> => ({
   'users:ensureCurrent': {},
   'users:getCurrent': {},
-};
+  'tools:listPublic': { asOf: '2027-01-10' },
+  'tools:list': { asOf: '2027-01-10', paginationOpts: PAGE },
+  'tools:listMine': { asOf: '2027-01-10', paginationOpts: PAGE },
+  'tools:create': TOOL_FIELDS,
+  'tools:update': { toolId, ...TOOL_FIELDS },
+  'tools:remove': { toolId },
+});
+
+/** A real tool id, so id validators accept the sample arguments. */
+const createFixtures = async (): Promise<Fixtures> => ({
+  toolId: await createTest().run(async (ctx) => {
+    const ownerId = await ctx.db.insert('users', {
+      tokenIdentifier: 'issuer|owner',
+      firstName: 'Owner',
+      email: 'owner@example.com',
+      role: 'user',
+    });
+    return ctx.db.insert('tools', {
+      ownerId,
+      ...TOOL_FIELDS,
+      category: 'power_tools',
+      condition: 'good',
+      listing: { status: 'listed' },
+      updatedAt: 0,
+    });
+  }),
+});
 
 type RegisteredFunction = Readonly<{
   isPublic?: boolean;
@@ -123,20 +163,19 @@ describe('public Convex functions', () => {
 
   test('should discover the registered public functions', async () => {
     const actual = (await listPublicFunctions()).map(({ name }) => name).toSorted();
-    const expected = Object.keys(SAMPLE_ARGS)
-      .concat([...PUBLIC_BY_DESIGN])
-      .toSorted();
+    const expected = Object.keys(sampleArgs(await createFixtures())).toSorted();
 
     expect(actual).toEqual(expected);
   });
 
   test('given a signed-out caller, should reject every non-public function with UNAUTHENTICATED', async () => {
+    const samples = sampleArgs(await createFixtures());
     const functions = (await listPublicFunctions()).filter(
       ({ name }) => !PUBLIC_BY_DESIGN.has(name),
     );
     const outcomes = await Promise.all(
       functions.map(async ({ name, kind }) => {
-        const args = SAMPLE_ARGS[name] ?? {};
+        const args = samples[name] ?? {};
         return [name, await outcomeOf(callByKind(kind, name, args))] as const;
       }),
     );
