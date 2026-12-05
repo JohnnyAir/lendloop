@@ -1,12 +1,15 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { headers } from 'next/headers';
+import { ClerkProvider } from '@clerk/nextjs';
 import { GeistMono } from 'geist/font/mono';
 import { GeistSans } from 'geist/font/sans';
+import { ConvexClientProvider } from '@/components/convex-client-provider';
 import { SiteFooter } from '@/components/site-footer';
 import { SiteHeader } from '@/components/site-header';
 import { ThemeProvider } from '@/components/theme-provider';
 import { cn } from '@/lib/utils';
+import { readPublicConvexUrl } from '@/lib/public-env';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -33,11 +36,22 @@ const RootLayout = async ({ children }: Readonly<{ children: ReactNode }>) => {
           'flex min-h-svh flex-col font-sans antialiased',
         )}
       >
-        <ThemeProvider nonce={nonce}>
-          <SiteHeader />
-          <main className="flex flex-1 flex-col">{children}</main>
-          <SiteFooter />
-        </ThemeProvider>
+        <ClerkProvider
+          nonce={nonce}
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl="/app"
+          signUpFallbackRedirectUrl="/app"
+          telemetry={false}
+        >
+          <ConvexClientProvider convexUrl={readPublicConvexUrl(process.env.NEXT_PUBLIC_CONVEX_URL)}>
+            <ThemeProvider nonce={nonce}>
+              <SiteHeader />
+              <main className="flex flex-1 flex-col">{children}</main>
+              <SiteFooter />
+            </ThemeProvider>
+          </ConvexClientProvider>
+        </ClerkProvider>
       </body>
     </html>
   );

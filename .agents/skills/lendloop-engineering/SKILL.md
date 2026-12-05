@@ -39,21 +39,24 @@ protected by deterministic checks.
 ```text
 app/                 Next.js App Router routes (thin: compose features)
   (public)/          signed-out landing page and public tool list
-  (app)/app/         signed-in views: tools, my listings, my/incoming requests, admin (planned)
+  (auth)/            Clerk sign-in and sign-up pages
+  (app)/app/         signed-in views behind the account gate: dashboard; tools, listings,
+                     requests and admin (planned)
   layout.tsx         root layout: theme, header, footer, CSP nonce
 components/ui/       shadcn-generated primitives (owned code, linted like ours)
 components/          shared app shell pieces (site header, footer, status message)
-features/<name>/     feature UI, hooks and pure helpers, colocated tests (planned)
-lib/                 framework-neutral helpers: `cn`, security headers
-proxy.ts             per-request nonce CSP (Clerk route protection planned)
+features/<name>/     feature UI, hooks and pure helpers, colocated tests
+lib/                 framework-neutral helpers: `cn`, security headers, public env, error messages
+proxy.ts             Clerk middleware: /app/* needs a session; per-request nonce CSP
 next.config.ts       static security headers
 convex/
   _generated/        Convex codegen output, committed
   env.ts             the only reader of Convex environment variables (fails closed)
   schema.ts          tables, indexes, validators
-  model/             pure domain rules (no Convex server imports, no clock) (planned)
-  lib/               ctx-bound helpers: authz wrappers, applyTransition, enqueueEvent (planned)
-  *.ts               thin public/internal functions (planned)
+  model/             pure domain rules (no Convex server imports, no clock)
+  lib/               ctx-bound helpers: auth checks, function builders (functions.ts),
+                     applyTransition and enqueueEvent (planned)
+  *.ts               thin public/internal functions, built only from lib/functions.ts
   http.ts            signed HTTP endpoints for n8n (planned)
 n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)
 scripts/quality/     the quality:agent gate runner and guards

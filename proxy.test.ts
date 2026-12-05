@@ -1,12 +1,12 @@
 import { NextRequest } from 'next/server';
 import { describe, expect, test } from 'vitest';
 import { STATIC_IMAGE_EXTENSIONS } from './lib/security-headers.ts';
-import { config, proxy } from './proxy.ts';
+import { config, isProtectedPath, withContentSecurityPolicy } from './proxy.ts';
 
 const NONCE_PATTERN = /'nonce-([A-Za-z0-9+/=]+)'/;
 
 const runProxy = () => {
-  const response = proxy(new NextRequest('https://lendloop.example/app'));
+  const response = withContentSecurityPolicy(new NextRequest('https://lendloop.example/app'));
   const { headers } = response;
   return {
     responsePolicy: headers.get('content-security-policy') ?? '',
@@ -16,7 +16,7 @@ const runProxy = () => {
   };
 };
 
-describe('proxy', () => {
+describe('withContentSecurityPolicy', () => {
   test('given a page request, should set the same nonce policy on the response and the forwarded request', () => {
     const { responsePolicy, requestPolicy, requestNonce } = runProxy();
 
@@ -43,6 +43,21 @@ describe('config.matcher', () => {
 
     const actual = /\(\?:([a-z|]+)\)\$/.exec(matcher)?.[1]?.split('|');
     const expected = [...STATIC_IMAGE_EXTENSIONS];
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('isProtectedPath', () => {
+  test.each([
+    ['/app', true],
+    ['/app/tools', true],
+    ['/', false],
+    ['/sign-in', false],
+    ['/apples', false],
+    ['/application', false],
+  ])('given %s, should return %s', (path, expected) => {
+    const actual = isProtectedPath(path);
 
     expect(actual).toEqual(expected);
   });
