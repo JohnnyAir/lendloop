@@ -5,7 +5,7 @@
 
 type HeaderEntry = Readonly<{ key: string; value: string }>;
 
-/** The runtime the headers are built for; anything but `development` gets the strict set. */
+/** The runtime the headers are built for. */
 export type Environment = 'development' | 'production';
 
 /** Maps `NODE_ENV` to an Environment. Unknown values (such as `test`) count as production. */
@@ -110,18 +110,15 @@ export const createNonce = (): string =>
  * document that could run script, so it gets no script source at all.
  */
 export const FALLBACK_CONTENT_SECURITY_POLICY =
-  "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none';";
+  "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox;";
+
+/** Image extensions the proxy skips. proxy.ts repeats them, because its matcher must be a literal. */
+export const STATIC_IMAGE_EXTENSIONS = ['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico'] as const;
 
 /** next.config `source` patterns for the static images the proxy skips. */
-export const STATIC_IMAGE_SOURCES = [
-  '/favicon.ico',
-  '/:path*.svg',
-  '/:path*.png',
-  '/:path*.jpg',
-  '/:path*.jpeg',
-  '/:path*.gif',
-  '/:path*.webp',
-] as const;
+export const STATIC_IMAGE_SOURCES = STATIC_IMAGE_EXTENSIONS.map(
+  (extension) => `/:path*.${extension}`,
+);
 
 /** Headers that do not change per request. HSTS is sent only in production. */
 export const buildStaticSecurityHeaders = ({

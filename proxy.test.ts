@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { describe, expect, test } from 'vitest';
-import { proxy } from './proxy.ts';
+import { STATIC_IMAGE_EXTENSIONS } from './lib/security-headers.ts';
+import { config, proxy } from './proxy.ts';
 
 const NONCE_PATTERN = /'nonce-([A-Za-z0-9+/=]+)'/;
 
@@ -31,6 +32,17 @@ describe('proxy', () => {
   test('given two requests, should use a different nonce for each', () => {
     const actual = runProxy().requestNonce === runProxy().requestNonce;
     const expected = false;
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('config.matcher', () => {
+  test('given the static image extensions, should skip exactly those that get the fallback policy', () => {
+    const [matcher = ''] = config.matcher;
+
+    const actual = /\(\?:([a-z|]+)\)\$/.exec(matcher)?.[1]?.split('|');
+    const expected = [...STATIC_IMAGE_EXTENSIONS];
 
     expect(actual).toEqual(expected);
   });
