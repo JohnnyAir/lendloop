@@ -73,7 +73,7 @@ services:
       WEBHOOK_URL: http://localhost:5678/
       # Plain http on localhost only; production runs behind TLS with secure cookies.
       N8N_SECURE_COOKIE: 'false'
-      # Must match NEIGHBOURHOOD_TIME_ZONE in convex/model/time.ts.
+      # Must match the neighbourhood time zone the Convex functions use.
       GENERIC_TIMEZONE: Europe/London
       TZ: Europe/London
       NODE_FUNCTION_ALLOW_BUILTIN: crypto

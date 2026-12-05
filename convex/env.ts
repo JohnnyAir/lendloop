@@ -9,6 +9,8 @@ export type EnvName =
   | 'N8N_WEBHOOK_SECRET'
   | 'CONVEX_WEBHOOK_SECRET';
 
+type SecretName = Extract<EnvName, 'N8N_WEBHOOK_SECRET' | 'CONVEX_WEBHOOK_SECRET'>;
+
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
 /** Shortest accepted HMAC secret: 32 bytes of entropy, written as 64 hex characters. */
@@ -27,10 +29,7 @@ export const readEnv = (name: EnvName, source: EnvSource = process.env): string 
 };
 
 /** A shared HMAC secret, which must be long enough to resist guessing. */
-export const readSecret = (
-  name: 'N8N_WEBHOOK_SECRET' | 'CONVEX_WEBHOOK_SECRET',
-  source: EnvSource = process.env,
-): string => {
+export const readSecret = (name: SecretName, source: EnvSource = process.env): string => {
   const value = readEnv(name, source);
   return value.length < MIN_SECRET_LENGTH
     ? fail(name, `must be at least ${String(MIN_SECRET_LENGTH)} characters`)
@@ -39,10 +38,11 @@ export const readSecret = (
 
 /**
  * True for hosts that only exist on a developer's machine: loopback, or a single-label name
- * such as a Docker Compose service (`n8n`), which public DNS never resolves.
+ * such as a Docker Compose service (`n8n`), which public DNS never resolves. IP literals
+ * other than loopback are never local: an IPv6 address has no dots either.
  */
 const isLocalHostname = (hostname: string): boolean =>
-  LOCAL_HOSTNAMES.has(hostname) || !hostname.includes('.');
+  LOCAL_HOSTNAMES.has(hostname) || (!hostname.startsWith('[') && !hostname.includes('.'));
 
 /** The n8n webhook URL. Plain `http` is accepted only for a local host. */
 export const readWebhookUrl = (source: EnvSource = process.env): URL => {

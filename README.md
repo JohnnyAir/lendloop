@@ -49,9 +49,9 @@ Clerk development instance.
 4. **Fill in the rest of `.env.local`.** Set `NEXT_PUBLIC_CONVEX_URL` to
    `http://127.0.0.1:3210`, and add the Clerk publishable and secret keys.
 
-5. **Run the app.** `npm run dev` starts Next.js on
-   <http://localhost:3000> and `convex dev`, which pushes the functions and
-   regenerates `convex/_generated`.
+5. **Run the app.** `npm run dev` runs `convex dev`, which pushes the
+   functions and regenerates `convex/_generated`, and starts Next.js on
+   <http://localhost:3000> once the first push succeeds.
 
 | Service          | URL                     | Notes                                   |
 | ---------------- | ----------------------- | --------------------------------------- |
@@ -63,10 +63,17 @@ Clerk development instance.
 
 `npm run dev:stack:down` stops the stack and keeps its data volumes.
 
+`docker-compose.yml` is for local development only, not a production
+template: n8n runs over plain HTTP without secure cookies, and the Mailpit UI
+and n8n's first-visit owner signup are open to anyone on the machine. Claim
+the n8n owner account right after the first `npm run dev:stack`.
+
 ### Alternative: Convex Cloud
 
-Skip `convex-backend` and `convex-dashboard`, run `npx convex dev` once to
-create a development deployment, and set `NEXT_PUBLIC_CONVEX_URL` to its
+Skip `convex-backend` and `convex-dashboard`, delete the
+`CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY` lines from
+`.env.local` (the CLI otherwise targets the local backend), run
+`npx convex dev` once to create a development deployment, and set `NEXT_PUBLIC_CONVEX_URL` to its
 `https://<deployment>.convex.cloud` URL. n8n then has to be reachable from
 Convex Cloud over HTTPS (n8n Cloud or a tunnel), because Convex Cloud cannot
 reach a container on your machine.
