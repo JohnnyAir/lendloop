@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { hasControlCharacters, parseOptionalText, parseText } from './text.ts';
+import { checkText, hasControlCharacters, parseOptionalText, parseText } from './text.ts';
 
 describe('hasControlCharacters', () => {
   test.each([
@@ -55,6 +55,19 @@ describe('parseOptionalText', () => {
     ['a zero-width space', 'H\u200bi', { ok: false }],
   ])('given %s with a limit of 5, should return %j', (_label, value, expected) => {
     const actual = parseOptionalText(value, { max: 5 });
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('checkText', () => {
+  test.each([
+    ['blank text', '   ', { ok: false, reason: 'empty' }],
+    ['text one unit over the limit', 'abcd', { ok: false, reason: 'too_long' }],
+    ['text with a line break', 'a\nb', { ok: false, reason: 'control_characters' }],
+    ['padded text at the limit', ' abc ', { ok: true, value: 'abc' }],
+  ])('given %s, should return %j', (_label, value, expected) => {
+    const actual = checkText(value, { max: 3 });
 
     expect(actual).toEqual(expected);
   });
