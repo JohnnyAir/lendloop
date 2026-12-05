@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   claimDelivery,
+  classifyResponse,
   completeDelivery,
   failDelivery,
   nextRetryDelay,
@@ -114,6 +115,29 @@ describe('nextRetryDelay', () => {
     [Number.NaN, { action: 'give_up' }],
   ])('given failed attempt %s, should return %j', (attempt, expected) => {
     const actual = nextRetryDelay(attempt);
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('classifyResponse', () => {
+  test.each([
+    [200, { kind: 'sent' }],
+    [204, { kind: 'sent' }],
+    [299, { kind: 'sent' }],
+    [429, { kind: 'retryable', errorCode: 'rate_limited' }],
+    [500, { kind: 'retryable', errorCode: 'http_5xx' }],
+    [503, { kind: 'retryable', errorCode: 'http_5xx' }],
+    [599, { kind: 'retryable', errorCode: 'http_5xx' }],
+    [400, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [401, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [404, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [499, { kind: 'permanent', errorCode: 'http_4xx' }],
+    [302, { kind: 'permanent', errorCode: 'http_unexpected' }],
+    [199, { kind: 'permanent', errorCode: 'http_unexpected' }],
+    [0, { kind: 'permanent', errorCode: 'http_unexpected' }],
+  ])('given status %s, should return %j', (status, expected) => {
+    const actual = classifyResponse(status);
 
     expect(actual).toEqual(expected);
   });

@@ -149,6 +149,40 @@ origin, Clerk and Convex. `next.config.ts` adds `nosniff`, a referrer policy,
 framing denial, a permissions policy and, in production, HSTS. The
 `X-Powered-By` header is off.
 
+### Notification delivery and request signing
+
+Every request status change, and every new request, adds one row to the
+`automationEvents` outbox in the same transaction, keyed by
+`notify:<requestId>:<status>[:<reason>]`, so a retried mutation never notifies
+twice. Once the mutation commits, `automation.deliver` POSTs a minimal payload
+(event key, type, reason, the recipient's email and first name, tool name and
+dates; no ids other than the event key, which contains the request id, and no
+notes or details of the other party) to `N8N_REQUEST_WEBHOOK_URL`.
+
+- n8n answers `200` only after it has sent the email and completed the event.
+- `429`, `5xx` and network errors are retried after 1, 5, 15 and 30 minutes, five
+  attempts in all, then recorded as `failed`. Any other status, such as `401` on
+  a bad signature, is recorded as `failed` at once. Redirects are not followed.
+- A missing or invalid webhook URL or secret fails closed as `config_missing`.
+- A row n8n holds a live claim on is never marked failed. If n8n has not
+  completed a row 15 minutes (one lease) after answering `200`, or after its
+  claim, the row becomes `lease_expired`, even when the last attempt failed
+  for another reason: the final state is that n8n never confirmed the send. A
+  later completion of a row n8n had claimed still moves it to `delivered`.
+- Error codes are stored; response bodies and personal data never are.
+
+Both directions sign with HMAC-SHA256 over
+`v1.<timestamp>.<METHOD>.<path>.<raw body>`, sent as `X-LendLoop-Timestamp`
+(unix seconds) and `X-LendLoop-Signature` (`v1=<hex>`). Receivers reject a
+timestamp more than five minutes from their clock. `N8N_WEBHOOK_SECRET` signs
+Convex → n8n and `CONVEX_WEBHOOK_SECRET` signs n8n → Convex, so one leak does not
+expose both directions.
+
+To check an n8n Code node by hand, sign each vector in
+[`convex/model/signing.vectors.json`](convex/model/signing.vectors.json) with
+its `secret` and compare the result with its `signature`. The vector secret is
+public test data; never use it in a deployment.
+
 ## Working in this repository
 
 - [Implementation plan](docs/implementation-plan.md) — architecture, data
