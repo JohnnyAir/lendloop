@@ -7,6 +7,7 @@ import {
   isPassing,
   parseProfile,
   planGates,
+  reportMissing,
   runWaves,
 } from './gates.ts';
 
@@ -51,6 +52,13 @@ describe('hasNextApp', () => {
   test('given next in dependencies, should be true', () => {
     const actual = hasNextApp({ dependencies: { next: '16.0.0' } });
     const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given next only in devDependencies, should be false', () => {
+    const actual = hasNextApp({ devDependencies: { next: '16.0.0' } });
+    const expected = false;
 
     expect(actual).toEqual(expected);
   });
@@ -110,7 +118,25 @@ describe('runWaves', () => {
   });
 });
 
+describe('reportMissing', () => {
+  test('given a missing gate, should mark it missing and every other gate not-run', () => {
+    const actual = reportMissing([['lint', 'test'], ['build']], ['test']).map(
+      ({ name, status }) => `${name}:${status}`,
+    );
+    const expected = ['lint:not-run', 'test:missing', 'build:not-run'];
+
+    expect(actual).toEqual(expected);
+  });
+});
+
 describe('isPassing', () => {
+  test('given every gate passes, should pass', () => {
+    const actual = isPassing([createResult(), createResult({ name: 'test' })]);
+    const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given no results, should not pass', () => {
     const actual = isPassing([]);
     const expected = false;
@@ -127,6 +153,13 @@ describe('isPassing', () => {
 });
 
 describe('formatSummary', () => {
+  test('given only passing gates, should end with GATES: pass', () => {
+    const actual = formatSummary([createResult()]);
+    const expected = 'pass    lint\nGATES: pass';
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given a failure, should end with GATES: fail', () => {
     const actual = formatSummary([
       createResult({ durationMs: 1500 }),

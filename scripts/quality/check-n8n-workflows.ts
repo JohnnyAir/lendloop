@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { checkWorkflowText } from './n8n-workflows.ts';
 
 const WORKFLOW_DIR = path.resolve(import.meta.dirname, '..', '..', 'n8n', 'workflows');
@@ -28,4 +27,4 @@ const main = (): void => {
   console.log(`guard:n8n — ${String(files.length)} workflow file(s) checked`);
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+main();

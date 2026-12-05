@@ -36,8 +36,8 @@ expect them.
 5. **Security and data.** List authorization rules added or changed, which
    fields cross each boundary, and new environment variables (names only,
    never values). Write "None" when it truly is none.
-6. **Deferred majors.** Only those a human explicitly agreed to defer, each
-   with its ID and the follow-up. An agent never defers a major on its own.
+6. **Deferred majors.** Only those the quality-agent rules allow, each with its
+   ID and the follow-up.
 7. **Media.** For UI changes, attach screenshots if asked or when a preview is
    available. Never describe a screenshot you did not take.
 8. **Open the PR.** Push the branch and create the PR. Use a short imperative

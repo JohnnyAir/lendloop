@@ -1,4 +1,4 @@
-import { findSecretRules } from './secrets.ts';
+import { findSecretRules, hasHighEntropyLiteral, isHighEntropySecret } from './secrets.ts';
 
 type Json = string | number | boolean | null | readonly Json[] | JsonObject;
 
@@ -8,10 +8,12 @@ interface JsonObject {
 
 type JsonEntry = Readonly<{ path: string; key: string; value: Json }>;
 
-type WorkflowNode = Readonly<{
+export type WorkflowNode = Readonly<{
   name?: string;
   type?: string;
   retryOnFail?: boolean;
+  continueOnFail?: boolean;
+  onError?: string;
   parameters?: Json;
   credentials?: Readonly<Record<string, Json>>;
 }>;
@@ -26,6 +28,8 @@ const SENSITIVE_KEY = /secret|token|password|passwd|api[-_]?key|authorization|si
 const ERROR_TRIGGER = 'n8n-nodes-base.errorTrigger';
 const HTTP_REQUEST = 'n8n-nodes-base.httpRequest';
 const CREDENTIAL_REFERENCE_KEYS = new Set(['id', 'name']);
+const CODE_KEYS = new Set(['jsCode', 'pythonCode', 'functionCode']);
+const MIN_TOKEN_LENGTH = 16;
 
 const isRecord = (value: Json): value is JsonObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -47,30 +51,58 @@ const walk = (value: Json, path = ''): readonly JsonEntry[] => {
   return [];
 };
 
-/** n8n expressions start with `=`; an empty string carries no secret either. */
-const isLiteralValue = (value: Json): value is string =>
-  typeof value === 'string' && value.trim() !== '' && !value.startsWith('=');
+const labelNode = ({ name = '?' }: WorkflowNode): string => `node "${name}"`;
+
+/**
+ * The fixed text a value always contains. n8n expressions start with `=`, and only the
+ * `{{ … }}` parts are evaluated: `=Bearer 9f8e…` still embeds a literal secret.
+ */
+const toLiteralText = (value: string): string =>
+  value.startsWith('=')
+    ? value
+        .slice(1)
+        .replace(/\{\{[\s\S]*?\}\}/g, ' ')
+        .trim()
+    : value.trim();
+
+const hasSecretText = (text: string): boolean =>
+  findSecretRules(text).length > 0 ||
+  text.split(/\s+/).some((token) => token.length >= MIN_TOKEN_LENGTH && isHighEntropySecret(token));
+
+/**
+ * A sensitive field must come from a credential or expression. A plain literal is always
+ * rejected; an expression is rejected when its fixed text carries a secret.
+ */
+const isHardcoded = (value: Json): boolean =>
+  typeof value === 'string' &&
+  (value.startsWith('=') ? hasSecretText(toLiteralText(value)) : value.trim() !== '');
 
 /** `{ name: 'Authorization', value: 'Bearer …' }` pairs used by header and query parameters. */
 const isSensitivePair = (value: Json): boolean =>
   isRecord(value) &&
   typeof value.name === 'string' &&
   SENSITIVE_KEY.test(value.name) &&
-  isLiteralValue(value.value ?? null);
+  isHardcoded(value.value ?? null);
 
 const checkParameters = (node: WorkflowNode): readonly string[] => {
-  const label = `node "${node.name ?? '?'}"`;
+  const label = labelNode(node);
   const entries = walk(node.parameters ?? null);
   return [
     ...entries
       .filter(({ value }) => typeof value === 'string' && findSecretRules(value).length > 0)
       .map(({ path }) => `${label} parameters${path}: value looks like a secret`),
     ...entries
-      .filter(({ key, value }) => SENSITIVE_KEY.test(key) && isLiteralValue(value))
+      .filter(({ key, value }) => SENSITIVE_KEY.test(key) && isHardcoded(value))
       .map(({ path }) => `${label} parameters${path}: literal value in a sensitive field`),
     ...entries
       .filter(({ value }) => isSensitivePair(value))
       .map(({ path }) => `${label} parameters${path}: literal value for a sensitive header/field`),
+    ...entries
+      .filter(
+        ({ key, value }) =>
+          CODE_KEYS.has(key) && typeof value === 'string' && hasHighEntropyLiteral(value),
+      )
+      .map(({ path }) => `${label} parameters${path}: code contains a secret-like literal`),
   ];
 };
 
@@ -81,13 +113,17 @@ const checkCredentials = (node: WorkflowNode): readonly string[] =>
         !isRecord(reference) ||
         Object.keys(reference).some((key) => !CREDENTIAL_REFERENCE_KEYS.has(key)),
     )
-    .map(
-      ([type]) => `node "${node.name ?? '?'}" credentials.${type}: must only reference {id, name}`,
-    );
+    .map(([type]) => `${labelNode(node)} credentials.${type}: must only reference {id, name}`);
 
 const checkRetry = (node: WorkflowNode): readonly string[] =>
   node.type === HTTP_REQUEST && node.retryOnFail !== true
-    ? [`node "${node.name ?? '?'}": HTTP Request must enable "Retry On Fail"`]
+    ? [`${labelNode(node)}: HTTP Request must enable "Retry On Fail"`]
+    : [];
+
+/** `continueOnFail` / non-stopping `onError` swallow failures before the error workflow sees them. */
+const checkFailureHandling = (node: WorkflowNode): readonly string[] =>
+  node.continueOnFail === true || (node.onError !== undefined && node.onError !== 'stopWorkflow')
+    ? [`${labelNode(node)}: failures must stop the workflow so the error workflow runs`]
     : [];
 
 /** Policy violations in one exported n8n workflow (see n8n-integration.md). */
@@ -105,6 +141,7 @@ export const checkWorkflow = (workflow: Workflow): readonly string[] => {
       ...checkParameters(node),
       ...checkCredentials(node),
       ...checkRetry(node),
+      ...checkFailureHandling(node),
     ]),
   ];
 };
@@ -117,14 +154,41 @@ const parseJson = (text: string): Json | undefined => {
   }
 };
 
-/** Parses one exported workflow file's text, checks its basic shape, then its policy. */
+const isOptional =
+  (guard: (value: Json) => boolean) =>
+  (value: Json | undefined): boolean =>
+    value === undefined || guard(value);
+
+const isOptionalRecord = isOptional(isRecord);
+const isOptionalString = isOptional((value) => typeof value === 'string');
+
+const isWorkflowNode = (value: Json): boolean =>
+  isRecord(value) &&
+  isOptionalString(value.name) &&
+  isOptionalString(value.type) &&
+  isOptionalString(value.onError) &&
+  isOptionalRecord(value.credentials);
+
+/** Shape errors that would make the policy checks unreliable. */
+const findShapeErrors = (workflow: JsonObject): readonly string[] => {
+  const { nodes = [], settings, pinData } = workflow;
+  return [
+    ...(Array.isArray(nodes) && (nodes as readonly Json[]).every(isWorkflowNode)
+      ? []
+      : ['nodes must be an array of node objects']),
+    ...(isOptionalRecord(settings) ? [] : ['settings must be an object']),
+    ...(isOptionalRecord(pinData) ? [] : ['pinData must be an object']),
+  ];
+};
+
+/**
+ * Parses one exported workflow file (one workflow per file: `n8n export:workflow --separate`),
+ * checks its shape, then its policy.
+ */
 export const checkWorkflowText = (text: string): readonly string[] => {
   const parsed = parseJson(text);
   if (parsed === undefined) return ['invalid JSON'];
-  if (!isRecord(parsed)) return ['not a workflow object'];
-  const { nodes = [] } = parsed;
-  if (!Array.isArray(nodes) || !(nodes as readonly Json[]).every(isRecord)) {
-    return ['nodes must be an array of objects'];
-  }
-  return checkWorkflow(parsed);
+  if (!isRecord(parsed)) return ['not a workflow object (export with --separate)'];
+  const shapeErrors = findShapeErrors(parsed);
+  return shapeErrors.length > 0 ? shapeErrors : checkWorkflow(parsed);
 };

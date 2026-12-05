@@ -13,8 +13,8 @@ and the Clerk + Convex auth guidance, adapted to LendLoop.
   one shared helper (for example `requireUser(ctx)` / `requireAdmin(ctx)`, or a
   `customQuery`/`customMutation` wrapper from `convex-helpers`) before reading
   or writing anything private. The only unauthenticated public function is the
-  public tool list, and it returns a projection (name, category, availability)
-  — never the whole document.
+  public tool list: available tools only, projected to name and category — never
+  the whole document, owner fields, or ids that lead to the owner.
 - Functions called by the scheduler, crons, HTTP actions or `ctx.run*` are
   `internalQuery` / `internalMutation` / `internalAction` and are referenced via
   `internal.*`, never `api.*`.
@@ -30,6 +30,13 @@ and the Clerk + Convex auth guidance, adapted to LendLoop.
 - Role is read from a server-trusted source: the `users` row, or a Clerk
   session-token claim backed by `publicMetadata` (settable only by the Clerk
   backend). A role in `args` is ignored by design and is a blocker if trusted.
+  Never read a role from Clerk `unsafeMetadata`: the user can write it.
+- A role claim inside a JWT stays valid until the token refreshes. Admin checks
+  on sensitive actions should read the `users` row, which revokes immediately.
+- The first admin is set by an operator through an internal mutation or the
+  Convex dashboard, never by a public function or a self-service flow.
+- If Clerk webhooks sync users into Convex, verify their Svix signature in the
+  HTTP action before acting on them.
 - Ownership is checked against the stored record: load the tool or request by
   id, then compare its `ownerId` / `borrowerId` with the caller. Never accept an
   `ownerId` from the client for authorization.

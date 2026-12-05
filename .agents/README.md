@@ -40,7 +40,7 @@ task work ──► npm run quality:agent ──► quality-agent skill
                                           └─ correctness-reviewer┘
                                        coordinator verifies + triages
                                        VERDICT: pass ──► task done / PR ready
-                                       otherwise ──► fix, re-run (max 3 rounds)
+                                       otherwise ──► fix and re-run (see the skill)
 ```
 
 Run it locally by asking the agent, for example:

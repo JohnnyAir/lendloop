@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fast first check on staged files: Prettier, ESLint and the secret scan.
+# Fast first check on staged files: Prettier, ESLint and a secret scan of the staged blobs.
 # Not a substitute for `npm run quality:agent`. Skip once with `git commit --no-verify`.
 set -e
 
@@ -7,14 +7,15 @@ set -e
 files=$(git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r f; do [ -L "$f" ] || printf '%s\n' "$f"; done)
 [ -z "$files" ] && exit 0
 
+# --no-install: never fetch an unpinned tool from the registry inside a hook.
 format=$(printf '%s\n' "$files" | grep -E '\.(ts|tsx|js|mjs|cjs|json|md|css|ya?ml)$' || true)
 if [ -n "$format" ]; then
-  printf '%s\n' "$format" | xargs npx prettier --check --ignore-unknown
+  printf '%s\n' "$format" | tr '\n' '\0' | xargs -0 npx --no-install prettier --check --ignore-unknown
 fi
 
 lint=$(printf '%s\n' "$files" | grep -E '\.(ts|tsx|js|mjs|cjs)$' || true)
 if [ -n "$lint" ]; then
-  printf '%s\n' "$lint" | xargs npx eslint --max-warnings 0 --no-warn-ignored
+  printf '%s\n' "$lint" | tr '\n' '\0' | xargs -0 npx --no-install eslint --max-warnings 0 --no-warn-ignored
 fi
 
-npm run --silent guard:secrets
+node scripts/quality/scan-secrets.ts --staged

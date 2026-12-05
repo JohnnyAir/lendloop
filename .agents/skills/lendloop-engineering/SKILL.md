@@ -52,11 +52,15 @@ scripts/quality/     the quality:agent gate runner and guards
 ```
 
 Adjust when the real scaffold lands, and update this table in the same change.
+The scaffold must also extend the tooling: `tsconfig.json` needs `.tsx`, `jsx`
+and the DOM lib (split app and scripts configs if needed), and ESLint needs the
+Next.js and React hooks plugins. Never loosen an existing rule while doing so.
 
 ## Rules that are easy to forget
 
 - Authorization lives in Convex. Hiding a button is not access control.
-- Public tool list: name, category, availability. Nothing about the owner.
+- Public tool list: available tools only, returning name and category. Nothing
+  about the owner, and no ids that lead to the owner.
 - Internal functions for anything scheduled, cron'd or called from HTTP actions.
 - Verify webhook signatures on the raw body before parsing; reject stale
   timestamps; write-backs keyed by an idempotency key.
@@ -67,7 +71,5 @@ Adjust when the real scaffold lands, and update this table in the same change.
 
 ## Finishing
 
-Before you report the task done, run the
-[`quality-agent`](../quality-agent/SKILL.md) skill. It runs
-`npm run quality:agent` and the three reviewers. Do not mark the task complete
-until it returns `VERDICT: pass`.
+A task is done only when the [`quality-agent`](../quality-agent/SKILL.md) skill
+returns `VERDICT: pass`.

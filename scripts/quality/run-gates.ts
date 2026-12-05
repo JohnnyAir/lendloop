@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type { GateResult } from './gates.ts';
+import type { GateResult, PackageJson } from './gates.ts';
 import {
   findMissingScripts,
   formatSummary,
@@ -11,6 +10,7 @@ import {
   isPassing,
   parseProfile,
   planGates,
+  reportMissing,
   runWaves,
 } from './gates.ts';
 
@@ -45,12 +45,12 @@ const main = async (): Promise<void> => {
   const profile = parseProfile(process.argv[2]);
   const packageJson = JSON.parse(
     readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
-  ) as Parameters<typeof hasNextApp>[0];
+  ) as PackageJson;
   const waves = planGates({ profile, hasApp: hasNextApp(packageJson) });
   const missing = findMissingScripts({ waves, ...packageJson });
   const results =
     missing.length > 0
-      ? missing.map((name): GateResult => ({ name, status: 'missing', durationMs: 0, output: '' }))
+      ? reportMissing(waves, missing)
       : await runWaves(waves, async (name) => {
           const result = await runNpmScript(name);
           printResult(result);
@@ -61,9 +61,7 @@ const main = async (): Promise<void> => {
   if (!isPassing(results)) process.exitCode = 1;
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
-}
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

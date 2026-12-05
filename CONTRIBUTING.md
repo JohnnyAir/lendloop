@@ -8,22 +8,18 @@ constitution and references are in
 ## Setup
 
 ```bash
-nvm use            # Node 24 (see .nvmrc); Node >= 22.18 also works
+nvm use            # Node 24 (see .nvmrc); Node 22.18+ also works
 npm install        # also points git at .githooks/ for the pre-commit hook
 ```
 
 ## The quality agent
 
 Nothing is done, and no PR is ready, until the quality agent passes on the exact
-tree. It has two halves:
-
-1. **Deterministic gates** — `npm run quality:agent`.
-2. **Review** — the `quality-agent` skill runs three read-only reviewer subagents
-   (security, code style, correctness) in parallel, verifies their findings, and
-   returns a verdict. Ask the agent: `Use /quality-agent on this branch.`
-
-A task is complete only with gates green **and** `VERDICT: pass`. Paste the
-summary block into the PR's "Quality gate" section.
+tree. It has two halves: the deterministic gates below (`npm run quality:agent`),
+and a review by three read-only subagents (security, code style, correctness)
+that ends in a verdict. Ask the agent: `Use /quality-agent on this branch.` The
+rules for "done" live in one place: the
+[`quality-agent` skill](.agents/skills/quality-agent/SKILL.md).
 
 ### Gates
 
@@ -42,7 +38,8 @@ summary block into the PR's "Quality gate" section.
 runs them in parallel, then `build` once the app exists. When an early wave
 fails, later gates are reported as `not-run`: that result is partial.
 
-The pre-commit hook runs Prettier, ESLint and the secret scan on staged files.
+The pre-commit hook runs Prettier and ESLint on staged files and scans the staged
+blobs for secrets.
 It is a fast first check, not a substitute for `quality:agent`. CI
 (`.github/workflows/quality.yml`) runs the same gates plus a full-history
 Gitleaks scan.
@@ -51,8 +48,8 @@ Gitleaks scan.
 
 Fix the code or the test. Never relax a lint rule, lower the audit level, skip a
 test, or add an exclusion to get green. A genuine false positive in the secret
-scan gets the comment `pragma: allowlist secret` on that line, and the PR says
-why.
+scan gets the comment `pragma: allowlist secret` on that line, and needs a
+human's sign-off in the PR.
 
 ## Conventions
 
@@ -68,5 +65,3 @@ why.
 ## Pull requests
 
 Use `.github/pull_request_template.md` (the `create-pr` skill fills it in).
-Every PR carries the quality summary block. Majors may be deferred only with a
-human's explicit agreement, recorded in the PR.
