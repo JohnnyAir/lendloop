@@ -1,13 +1,18 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { clerkMiddleware, type ClerkMiddlewareAuth } from '@clerk/nextjs/server';
 import { buildContentSecurityPolicy, createNonce, toEnvironment } from '@/lib/security-headers';
 
 const CSP_HEADER = 'Content-Security-Policy';
+
+/** Signed-in routes. Convex still authorizes every read and write behind them. */
+export const isProtectedPath = (pathname: string): boolean =>
+  pathname === '/app' || pathname.startsWith('/app/');
 
 /**
  * Adds a per-request nonce CSP. Next.js reads the nonce from the request header while
  * rendering, so the policy is set on the forwarded request as well as on the response.
  */
-export const proxy = (request: NextRequest): NextResponse => {
+export const withContentSecurityPolicy = (request: NextRequest): NextResponse => {
   const nonce = createNonce();
   const policy = buildContentSecurityPolicy({
     nonce,
@@ -22,6 +27,20 @@ export const proxy = (request: NextRequest): NextResponse => {
   response.headers.set(CSP_HEADER, policy);
   return response;
 };
+
+/** Redirects signed-out visitors away from signed-in routes, then sets the CSP. */
+export const handleRequest = async (
+  auth: Pick<ClerkMiddlewareAuth, 'protect'>,
+  request: NextRequest,
+): Promise<NextResponse> => {
+  if (isProtectedPath(request.nextUrl.pathname)) await auth.protect();
+  return withContentSecurityPolicy(request);
+};
+
+export const proxy = clerkMiddleware(handleRequest, {
+  signInUrl: '/sign-in',
+  signUpUrl: '/sign-up',
+});
 
 export const config = {
   // Every page, prefetches included. Static images get the fallback policy from next.config.ts.

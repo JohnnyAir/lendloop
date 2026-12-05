@@ -109,9 +109,41 @@ export default tseslint.config(
       '*.config.{js,mjs,cjs,ts,mts}',
       'app/**/{page,layout,loading,error,not-found,template,default,route,global-error}.{ts,tsx}',
       'proxy.ts',
-      'convex/schema.ts',
+      'convex/{schema,auth.config}.ts',
     ],
     rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX] },
+  },
+  {
+    // Public Convex functions are built only from the authenticating builders in
+    // convex/lib/functions.ts, so a new function cannot skip authentication by accident.
+    files: ['convex/**/*.ts'],
+    ignores: ['convex/lib/functions.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/_generated/server'],
+              importNames: ['query', 'mutation', 'action', 'httpAction'],
+              message: 'Use a builder from convex/lib/functions.ts.',
+            },
+          ],
+          paths: [
+            {
+              name: 'convex/server',
+              importNames: [
+                'queryGeneric',
+                'mutationGeneric',
+                'actionGeneric',
+                'httpActionGeneric',
+              ],
+              message: 'Use a builder from convex/lib/functions.ts.',
+            },
+          ],
+        },
+      ],
+    },
   },
   {
     files: ['**/*.{js,mjs,cjs}'],

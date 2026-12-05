@@ -13,7 +13,13 @@ import type {
   FilterApi,
   FunctionReference,
 } from "convex/server";
+import type * as admin from "../admin.js";
 import type * as env from "../env.js";
+import type * as lib_auth from "../lib/auth.js";
+import type * as lib_functions from "../lib/functions.js";
+import type * as model_errors from "../model/errors.js";
+import type * as model_users from "../model/users.js";
+import type * as users from "../users.js";
 
 /**
  * A utility for referencing Convex functions in your app's API.
@@ -24,7 +30,13 @@ import type * as env from "../env.js";
  * ```
  */
 declare const fullApi: ApiFromModules<{
+  admin: typeof admin;
   env: typeof env;
+  "lib/auth": typeof lib_auth;
+  "lib/functions": typeof lib_functions;
+  "model/errors": typeof model_errors;
+  "model/users": typeof model_users;
+  users: typeof users;
 }>;
 export declare const api: FilterApi<
   typeof fullApi,

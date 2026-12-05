@@ -48,6 +48,11 @@ Clerk development instance.
 
 4. **Fill in the rest of `.env.local`.** Set `NEXT_PUBLIC_CONVEX_URL` to
    `http://127.0.0.1:3210`, and add the Clerk publishable and secret keys.
+   Then connect Convex to Clerk (see [Clerk](#clerk) below):
+
+   ```bash
+   npx convex env set CLERK_JWT_ISSUER_DOMAIN https://<your-instance>.clerk.accounts.dev
+   ```
 
 5. **Run the app.** `npm run dev` runs `convex dev`, which pushes the
    functions and regenerates `convex/_generated`, and starts Next.js on
@@ -67,6 +72,39 @@ Clerk development instance.
 template: n8n runs over plain HTTP without secure cookies, and the Mailpit UI
 and n8n's first-visit owner signup are open to anyone on the machine. Claim
 the n8n owner account right after the first `npm run dev:stack`.
+
+### Clerk
+
+1. In the Clerk dashboard, create a JWT template named **`convex`** (Clerk's
+   Convex preset). Its claims must include `email`, `email_verified` and
+   `given_name`, for example:
+
+   ```json
+   {
+     "email": "{{user.primary_email_address}}",
+     "email_verified": "{{user.email_verified}}",
+     "given_name": "{{user.first_name}}"
+   }
+   ```
+
+2. Set `CLERK_JWT_ISSUER_DOMAIN` in the Convex environment to the template's
+   issuer (the Clerk Frontend API URL). `convex/auth.config.ts` fails to load
+   without it.
+
+After sign-in, the app calls `users.ensureCurrent`, which creates the caller's
+`users` row from the verified token. Users without a verified email are
+refused, and a missing first name shows as "Neighbour".
+
+### First admin
+
+Roles live on the `users` row and only an operator can change them. Sign in
+once, then run:
+
+```bash
+npx convex run admin:setRole '{"email":"you@example.com","role":"admin"}'
+```
+
+The change applies on the next call: admin checks read the row every time.
 
 ### Alternative: Convex Cloud
 

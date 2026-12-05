@@ -26,15 +26,20 @@
     "convex:admin-key": "docker compose --env-file .env.local exec convex-backend ./generate_admin_key.sh"
   },
   "devDependencies": {
+    "@edge-runtime/vm": "5.0.0",
     "@eslint/js": "^10.0.1",
     "@tailwindcss/postcss": "4.3.3",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "^24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "convex-test": "0.0.76",
     "eslint": "^10.16.0",
     "eslint-config-next": "16.5.0",
     "eslint-plugin-functional": "^10.0.1",
     "globals": "^17.15.0",
+    "jsdom": "31.0.1",
     "prettier": "^3.10.2",
     "prettier-plugin-tailwindcss": "0.8.1",
     "tailwindcss": "4.3.3",
@@ -52,9 +57,11 @@
     }
   },
   "dependencies": {
+    "@clerk/nextjs": "7.12.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "convex": "1.51.1",
+    "convex-helpers": "0.1.138",
     "geist": "1.9.2",
     "lucide-react": "1.88.0",
     "next": "16.5.0",
