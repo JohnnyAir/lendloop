@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Source } from './scan.ts';
+import type { ReadResult, Source } from './scan.ts';
 import { UNREADABLE, scanSource } from './scan.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -16,18 +16,22 @@ const splitNul = (output: Buffer): readonly string[] =>
     .split('\0')
     .filter((file) => file !== '' && !SKIPPED_FILES.test(file));
 
+const isMissingFile = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && error.code === 'ENOENT';
+
 /** Regular files only: a symlink's target is scanned under its own path. */
-const readFromDisk = (file: string) => {
+const readFromDisk = (file: string): ReadResult => {
   try {
     const absolutePath = path.join(ROOT, file);
     return lstatSync(absolutePath).isFile() ? readFileSync(absolutePath) : undefined;
-  } catch {
+  } catch (error) {
     // Deleted in the working tree but still in the index: nothing on disk to scan.
-    return undefined;
+    // Any other error (permissions, I/O) fails closed.
+    return isMissingFile(error) ? undefined : UNREADABLE;
   }
 };
 
-const readStagedBlob = (file: string) => {
+const readStagedBlob = (file: string): ReadResult => {
   try {
     return git(['show', `:${file}`]);
   } catch {

@@ -53,10 +53,10 @@ const walk = (value: Json, path = ''): readonly JsonEntry[] => {
 const labelNode = ({ name = '?' }: WorkflowNode): string => `node "${name}"`;
 
 /**
- * The fixed text a value always contains. n8n expressions start with `=`, and only the
- * `{{ … }}` parts are evaluated: `=Bearer 9f8e…` still embeds a literal secret.
+ * The fixed text of an n8n expression (a value starting with `=`). Only the `{{ … }}`
+ * parts are evaluated: `=Bearer 9f8e…` still embeds a literal secret.
  */
-const toLiteralText = (value: string): string =>
+const toExpressionText = (value: string): string =>
   value
     .slice(1)
     .replace(/\{\{[\s\S]*?\}\}/g, ' ')
@@ -70,7 +70,7 @@ const toLiteralText = (value: string): string =>
 const isHardcoded = (value: Json): boolean =>
   typeof value === 'string' &&
   (value.startsWith('=')
-    ? hasSecretText(toLiteralText(value)) || hasHighEntropyLiteral(value)
+    ? hasSecretText(toExpressionText(value)) || hasHighEntropyLiteral(value)
     : value.trim() !== '');
 
 /** `{ name: 'Authorization', value: 'Bearer …' }` pairs used by header and query parameters. */
@@ -176,7 +176,7 @@ const findShapeErrors = (workflow: JsonObject): readonly string[] => {
       ? []
       : ['nodes must be an array of node objects']),
     ...(isOptionalRecord(settings) &&
-    (settings === undefined || isOptionalString((settings as JsonObject).errorWorkflow))
+    isOptionalString((settings as JsonObject | undefined)?.errorWorkflow)
       ? []
       : ['settings must be an object with a string errorWorkflow']),
     ...(isOptionalRecord(pinData) ? [] : ['pinData must be an object']),

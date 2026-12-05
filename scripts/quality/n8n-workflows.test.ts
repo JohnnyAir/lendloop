@@ -122,6 +122,21 @@ describe('checkWorkflow', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given a random value in an expression URL path or query, should report it', () => {
+    const actual = [
+      `=https://x.convex.site/hook?key=${FAKE_RANDOM}`,
+      `=https://api.example.com/bot123456:${FAKE_RANDOM}/send`,
+      `=https://user:${FAKE_RANDOM}@api.example.com/`,
+    ].map((tokenUrl) =>
+      checkWorkflow(createWorkflow({ nodes: [createHttpNode({ parameters: { tokenUrl } })] })),
+    );
+    const expected = [1, 2, 3].map(() => [
+      'node "Call Convex" parameters.tokenUrl: literal value in a sensitive field',
+    ]);
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given a node with continueOnFail, should report it', () => {
     const actual = checkWorkflow(
       createWorkflow({ nodes: [{ ...createHttpNode(), continueOnFail: true }] }),
@@ -258,6 +273,13 @@ describe('checkWorkflowText', () => {
   test('given a string where a boolean flag belongs, should report the shape', () => {
     const actual = checkWorkflowText('{ "nodes": [{ "name": "x", "continueOnFail": "true" }] }');
     const expected = ['nodes must be an array of node objects'];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a non-string errorWorkflow, should report the shape', () => {
+    const actual = checkWorkflowText('{ "nodes": [], "settings": { "errorWorkflow": 5 } }');
+    const expected = ['settings must be an object with a string errorWorkflow'];
 
     expect(actual).toEqual(expected);
   });

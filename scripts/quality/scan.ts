@@ -15,7 +15,7 @@ export type Source = Readonly<{
 }>;
 
 /** Findings for one file: `path:line rule`, never the matched value. */
-export const scanContent = (file: string, content: ReadResult): readonly string[] => {
+const scanContent = (file: string, content: ReadResult): readonly string[] => {
   if (content === undefined) return [];
   if (content === UNREADABLE) return [`${file} could not be read; the scan fails closed`];
   if (content.length > MAX_BYTES) {

@@ -5,6 +5,7 @@ import {
   findSecretRules,
   findSecrets,
   hasHighEntropyLiteral,
+  hasSecretText,
   isHighEntropySecret,
 } from './secrets.ts';
 
@@ -170,6 +171,22 @@ describe('hasHighEntropyLiteral', () => {
   test('given code reading the key from a credential, should be false', () => {
     const actual = hasHighEntropyLiteral("const k = $credentials.secret; createHmac('sha256', k);");
     const expected = false;
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('hasSecretText', () => {
+  test('given a URL whose only digits are in the host, should be false', () => {
+    const actual = hasSecretText('https://happy-otter-123.convex.site/api/overdue');
+    const expected = false;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a random value in a URL query, should be true', () => {
+    const actual = hasSecretText(`https://example.com/hook?sig=${FAKE_RANDOM}`);
+    const expected = true;
 
     expect(actual).toEqual(expected);
   });

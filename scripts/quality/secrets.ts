@@ -61,18 +61,29 @@ const isLongRandomValue = (value: string): boolean =>
   value.length >= MIN_SECRET_LENGTH && isHighEntropySecret(value);
 
 /** True when code contains a random-looking quoted literal (n8n Code nodes and expressions). */
-export const hasHighEntropyLiteral = (code: string): boolean =>
-  Array.from(code.matchAll(QUOTED_LITERAL), ([, double, single, backtick]) =>
-    [double, single, backtick].join(''),
-  ).some((literal) => literal.split(/\s+/).some(isLongRandomValue));
+/**
+ * The parts of a URL that can carry a credential: userinfo, path segments and query
+ * values. The host is left out: a deployment name like `happy-otter-123` is not a secret.
+ */
+const toUrlParts = (url: string): readonly string[] => {
+  const [authority = '', ...path] = url.replace(/^https?:\/\//, '').split('/');
+  const userinfo = authority.includes('@') ? authority.slice(0, authority.lastIndexOf('@')) : '';
+  return [userinfo, path.join('/')].flatMap((part) => part.split(/[/?&=#;:]+/));
+};
 
-/** True when free text has a known secret shape or a random-looking word; URLs are not secrets. */
+/** Words of free text, with URLs broken into the parts that could hold a credential. */
+const toWords = (text: string): readonly string[] =>
+  text.split(/\s+/).flatMap((word) => (/^https?:\/\//.test(word) ? toUrlParts(word) : [word]));
+
+const hasRandomWord = (text: string): boolean => toWords(text).some(isLongRandomValue);
+
+/** True when code contains a random-looking value in a quoted literal (n8n Code nodes, expressions). */
+export const hasHighEntropyLiteral = (code: string): boolean =>
+  Array.from(code.matchAll(QUOTED_LITERAL), ([, ...groups]) => groups.join('')).some(hasRandomWord);
+
+/** True when free text has a known secret shape or a random-looking word or URL part. */
 export const hasSecretText = (text: string): boolean =>
-  findSecretRules(text).length > 0 ||
-  text
-    .split(/\s+/)
-    .filter((token) => !/^https?:\/\//.test(token))
-    .some(isLongRandomValue);
+  findSecretRules(text).length > 0 || hasRandomWord(text);
 
 /** Rule ids whose pattern matches one line. */
 export const findSecretRules = (line: string): readonly string[] => [
