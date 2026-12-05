@@ -10,6 +10,8 @@ A neighbourhood tool-lending board built with Next.js, Clerk, Convex and n8n.
 
 ## Working in this repository
 
+- [Implementation plan](docs/implementation-plan.md) — architecture, data
+  model, integration contracts and the ordered task list.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — setup, quality gates and conventions.
 - [AGENTS.md](AGENTS.md) — rules for coding agents, including the definition of
   done enforced by the quality agent.
