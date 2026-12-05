@@ -146,6 +146,23 @@ export default tseslint.config(
     },
   },
   {
+    // Reads use an index range, never a post-filter, so query cost stays bounded and visible.
+    files: ['convex/**/*.ts'],
+    ignores: ['convex/{schema,auth.config}.ts', 'convex/model/**'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...RESTRICTED_SYNTAX,
+        NO_DEFAULT_EXPORT,
+        {
+          selector:
+            "CallExpression[callee.property.name='filter'] CallExpression[callee.property.name='field']",
+          message: 'Use withIndex for this condition instead of a database filter.',
+        },
+      ],
+    },
+  },
+  {
     // The domain model is pure: no Convex server code and no clock. Callers pass the time in.
     files: ['convex/model/**/*.ts'],
     rules: {

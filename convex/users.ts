@@ -2,7 +2,7 @@ import { v } from 'convex/values';
 import { roleValidator } from './schema.ts';
 import { findUserByIdentity } from './lib/auth.ts';
 import { identityMutation, userQuery } from './lib/functions.ts';
-import { toProfile } from './model/users.ts';
+import { isTrustedLender, toProfile } from './model/users.ts';
 
 /**
  * Creates or refreshes the caller's user row from the verified token. Name and email come
@@ -32,9 +32,9 @@ export const ensureCurrent = identityMutation({
 export const getCurrent = userQuery({
   args: {},
   returns: v.object({ firstName: v.string(), role: roleValidator, isTrustedLender: v.boolean() }),
-  handler: ({ user: { firstName, role, trustedLender } }) => ({
-    firstName,
-    role,
-    isTrustedLender: trustedLender !== undefined,
+  handler: ({ user }) => ({
+    firstName: user.firstName,
+    role: user.role,
+    isTrustedLender: isTrustedLender(user),
   }),
 });

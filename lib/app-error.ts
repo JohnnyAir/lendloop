@@ -7,6 +7,8 @@ const MESSAGES: Readonly<Record<ErrorCode | 'UNKNOWN', string>> = {
   NOT_FOUND: 'That item no longer exists.',
   INVALID_INPUT: 'Some details are not valid. Please check them and try again.',
   CONFLICT: 'That conflicts with something that changed. Please refresh and try again.',
+  RATE_LIMITED: 'You are doing that too often. Please wait a while and try again.',
+  LOAN_ACTIVE: 'This tool is out on loan. Mark it returned before removing it.',
   UNKNOWN: 'Something went wrong. Please try again.',
 };
 

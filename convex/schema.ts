@@ -1,9 +1,45 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
+import { rateLimitTables } from 'convex-helpers/server/rateLimit';
+import { CANCEL_REASONS, DECLINE_REASONS, REMOVAL_REASONS } from './model/requests.ts';
+import { CATEGORIES, CONDITIONS } from './model/validators.ts';
+
+/** A union validator of string literals, built from a constant list. */
+export const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
+  v.union(...values.map((value) => v.literal(value)));
 
 export const roleValidator = v.union(v.literal('user'), v.literal('admin'));
+export const categoryValidator = literals(CATEGORIES);
+export const conditionValidator = literals(CONDITIONS);
+
+export const listingValidator = v.union(
+  v.object({ status: v.literal('listed') }),
+  v.object({
+    status: v.literal('removed'),
+    removedBy: v.id('users'),
+    removedAt: v.number(),
+    reason: literals(REMOVAL_REASONS),
+  }),
+);
+
+export const requestStateValidator = v.union(
+  v.object({ status: v.literal('pending') }),
+  v.object({ status: v.literal('approved'), approvedAt: v.number() }),
+  v.object({
+    status: v.literal('declined'),
+    declinedAt: v.number(),
+    reason: literals(DECLINE_REASONS),
+  }),
+  v.object({
+    status: v.literal('cancelled'),
+    cancelledAt: v.number(),
+    reason: literals(CANCEL_REASONS),
+  }),
+  v.object({ status: v.literal('returned'), approvedAt: v.number(), returnedAt: v.number() }),
+);
 
 export default defineSchema({
+  ...rateLimitTables,
   users: defineTable({
     tokenIdentifier: v.string(),
     firstName: v.string(),
@@ -15,4 +51,34 @@ export default defineSchema({
   })
     .index('by_token', ['tokenIdentifier'])
     .index('by_email', ['email']),
+  tools: defineTable({
+    // Never returned to a client.
+    ownerId: v.id('users'),
+    name: v.string(),
+    category: categoryValidator,
+    condition: conditionValidator,
+    description: v.string(),
+    listing: listingValidator,
+    updatedAt: v.number(),
+  })
+    .index('by_owner_listing', ['ownerId', 'listing.status'])
+    // Newest first for the unfiltered views, so no category is starved by a bounded scan.
+    .index('by_listing', ['listing.status'])
+    .index('by_listing_category', ['listing.status', 'category']),
+  borrowRequests: defineTable({
+    toolId: v.id('tools'),
+    // Copied from the tool when the request is created, never from arguments.
+    ownerId: v.id('users'),
+    borrowerId: v.id('users'),
+    // Calendar dates as YYYY-MM-DD in the neighbourhood time zone.
+    startDate: v.string(),
+    endDate: v.string(),
+    note: v.optional(v.string()),
+    state: requestStateValidator,
+  })
+    // startDate lets availability read only the loans that have started.
+    .index('by_tool_status', ['toolId', 'state.status', 'startDate'])
+    .index('by_borrower', ['borrowerId'])
+    .index('by_owner', ['ownerId'])
+    .index('by_status_end', ['state.status', 'endDate']),
 });

@@ -167,10 +167,16 @@ export const isOverdue = ({
 }: Readonly<{ request: DatedRequest; asOf: IsoDate }>): boolean =>
   request.state.status === 'approved' && request.endDate < asOf;
 
+export const REMOVAL_REASONS = ['owner_removed', 'admin_removed'] as const;
+
+export type RemovalReason = (typeof REMOVAL_REASONS)[number];
+
 /** The part of a tool's listing that availability depends on. */
 export type ListingStatus = Readonly<{ status: 'listed' | 'removed' }>;
 
-export type Availability = 'available' | 'on_loan' | 'overdue' | 'removed';
+export const AVAILABILITIES = ['available', 'on_loan', 'overdue', 'removed'] as const;
+
+export type Availability = (typeof AVAILABILITIES)[number];
 
 /**
  * A tool's availability on `asOf`, from its listing and its requests. Never stored. A loan
