@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import { rateLimitTables } from 'convex-helpers/server/rateLimit';
 import { CANCEL_REASONS, DECLINE_REASONS, REMOVAL_REASONS } from './model/requests.ts';
 import { CATEGORIES, CONDITIONS } from './model/validators.ts';
+import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
 
 /** A union validator of string literals, built from a constant list. */
 export const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
@@ -36,6 +37,28 @@ export const requestStateValidator = v.union(
     reason: literals(CANCEL_REASONS),
   }),
   v.object({ status: v.literal('returned'), approvedAt: v.number(), returnedAt: v.number() }),
+);
+
+/** A status a request enters, with its reason: what a notification is about. */
+export const requestEventValidator = v.union(
+  v.object({ status: v.literal('pending') }),
+  v.object({ status: v.literal('approved') }),
+  v.object({ status: v.literal('declined'), reason: literals(DECLINE_REASONS) }),
+  v.object({ status: v.literal('cancelled'), reason: literals(CANCEL_REASONS) }),
+  v.object({ status: v.literal('returned') }),
+);
+
+/** Where an outbox row is in delivery; mirrors `Delivery` in model/delivery.ts. */
+export const deliveryValidator = v.union(
+  v.object({ status: v.literal('queued'), attempts: v.number() }),
+  v.object({ status: v.literal('claimed'), attempts: v.number(), leaseUntil: v.number() }),
+  v.object({ status: v.literal('delivered'), attempts: v.number(), deliveredAt: v.number() }),
+  v.object({
+    status: v.literal('failed'),
+    attempts: v.number(),
+    failedAt: v.number(),
+    errorCode: literals(DELIVERY_ERROR_CODES),
+  }),
 );
 
 export default defineSchema({
@@ -79,6 +102,23 @@ export default defineSchema({
     // startDate lets availability read only the loans that have started.
     .index('by_tool_status', ['toolId', 'state.status', 'startDate'])
     .index('by_borrower', ['borrowerId'])
+    // Finds a borrower's open request for a tool, so one borrower holds at most one.
+    .index('by_borrower_tool_status', ['borrowerId', 'toolId', 'state.status'])
     .index('by_owner', ['ownerId'])
-    .index('by_status_end', ['state.status', 'endDate']),
+    .index('by_status_end', ['state.status', 'endDate'])
+    // The expiry cron reads pending requests whose start date has passed.
+    .index('by_status_start', ['state.status', 'startDate']),
+  // The outbox and activity log: one row per notification or reminder, keyed for idempotency.
+  automationEvents: defineTable({
+    requestId: v.id('borrowRequests'),
+    idempotencyKey: v.string(),
+    notice: v.union(
+      v.object({ kind: v.literal('request_notification'), event: requestEventValidator }),
+      v.object({ kind: v.literal('overdue_reminder'), date: v.string() }),
+    ),
+    delivery: deliveryValidator,
+  })
+    .index('by_key', ['idempotencyKey'])
+    .index('by_request', ['requestId'])
+    .index('by_delivery_status', ['delivery.status']),
 });

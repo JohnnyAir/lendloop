@@ -9,6 +9,10 @@ const MESSAGES: Readonly<Record<ErrorCode | 'UNKNOWN', string>> = {
   CONFLICT: 'That conflicts with something that changed. Please refresh and try again.',
   RATE_LIMITED: 'You are doing that too often. Please wait a while and try again.',
   LOAN_ACTIVE: 'This tool is out on loan. Mark it returned before removing it.',
+  EXPIRED: 'The start date of that request has passed, so it can no longer be approved.',
+  UNAVAILABLE: 'The tool is already booked for some of those dates. Please choose other dates.',
+  REQUEST_LIMIT: 'This tool has too many open requests right now. Please try again later.',
+  DUPLICATE_REQUEST: 'You already have an open request for this tool.',
   UNKNOWN: 'Something went wrong. Please try again.',
 };
 

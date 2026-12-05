@@ -1,12 +1,15 @@
 import type { Infer } from 'convex/values';
 import { describe, expectTypeOf, test } from 'vitest';
-import type { Availability, RemovalReason, RequestState } from './model/requests.ts';
+import type { Delivery } from './model/delivery.ts';
+import type { Availability, RemovalReason, RequestEvent, RequestState } from './model/requests.ts';
 import type { Category, Condition } from './model/validators.ts';
 import type {
   categoryValidator,
   conditionValidator,
+  deliveryValidator,
   listingValidator,
   literals,
+  requestEventValidator,
   requestStateValidator,
 } from './schema.ts';
 
@@ -21,5 +24,9 @@ describe('schema validators', () => {
     // Each must be assignable to the other; `readonly` on the model type does not matter.
     expectTypeOf<Infer<typeof requestStateValidator>>().toExtend<RequestState>();
     expectTypeOf<RequestState>().toExtend<Infer<typeof requestStateValidator>>();
+    expectTypeOf<Infer<typeof requestEventValidator>>().toExtend<RequestEvent>();
+    expectTypeOf<RequestEvent>().toExtend<Infer<typeof requestEventValidator>>();
+    expectTypeOf<Infer<typeof deliveryValidator>>().toExtend<Delivery>();
+    expectTypeOf<Delivery>().toExtend<Infer<typeof deliveryValidator>>();
   });
 });

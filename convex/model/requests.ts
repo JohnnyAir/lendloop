@@ -160,6 +160,14 @@ export const blockedRange = ({
   endDate: effectiveEndDate({ range, asOf }),
 });
 
+/** True when a loan blocks at least one day of `range`, as of `asOf`. */
+export const doesLoanBlock = ({
+  loan,
+  range,
+  asOf,
+}: Readonly<{ loan: DateRange; range: DateRange; asOf: IsoDate }>): boolean =>
+  doRangesOverlap(blockedRange({ range: loan, asOf }), range);
+
 /** True for an approved, unreturned loan whose end date has passed. Due today is not overdue. */
 export const isOverdue = ({
   request,
@@ -195,7 +203,6 @@ export const deriveAvailability = ({
   const loans = requests.filter(({ state }) => state.status === 'approved');
   if (loans.some((request) => isOverdue({ request, asOf }))) return 'overdue';
   const today = { startDate: asOf, endDate: asOf };
-  if (loans.some((loan) => doRangesOverlap(blockedRange({ range: loan, asOf }), today)))
-    return 'on_loan';
+  if (loans.some((loan) => doesLoanBlock({ loan, range: today, asOf }))) return 'on_loan';
   return 'available';
 };

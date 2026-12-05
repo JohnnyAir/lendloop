@@ -10,6 +10,7 @@ import {
   blockedRange,
   effectiveEndDate,
   isOverdue,
+  doesLoanBlock,
   notificationKey,
   reminderKey,
   selectRecipient,
@@ -318,7 +319,7 @@ describe('deriveAvailability and the approval overlap check', () => {
 
       const actual = {
         unavailable: availability !== 'available',
-        overlapsToday: doRangesOverlap(blockedRange({ range, asOf: AS_OF }), today),
+        overlapsToday: doesLoanBlock({ loan: range, range: today, asOf: AS_OF }),
       };
       const expected = {
         unavailable: BLOCKS_TODAY.has(name),
@@ -328,4 +329,33 @@ describe('deriveAvailability and the approval overlap check', () => {
       expect(actual).toEqual(expected);
     },
   );
+});
+
+describe('doesLoanBlock', () => {
+  test.each([
+    [
+      'an overdue loan and a range from tomorrow',
+      RANGES.endedYesterday,
+      RANGES.startsTomorrow,
+      false,
+    ],
+    ['an overdue loan and a range from today', RANGES.endedYesterday, RANGES.startsToday, true],
+    ['a loan due today and a range from tomorrow', RANGES.endsToday, RANGES.tomorrowOnly, false],
+    [
+      'a future loan and a range ending on its first day',
+      RANGES.startsTomorrow,
+      RANGES.spansToday,
+      true,
+    ],
+    [
+      'a future loan and a range ending the day before',
+      RANGES.startsTomorrow,
+      RANGES.todayOnly,
+      false,
+    ],
+  ])('given %s, should return %s', (_label, loan, range, expected) => {
+    const actual = doesLoanBlock({ loan, range, asOf: AS_OF });
+
+    expect(actual).toEqual(expected);
+  });
 });

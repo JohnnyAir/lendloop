@@ -3,6 +3,7 @@ import { v, type Infer, type ObjectType } from 'convex/values';
 import { categoryValidator, conditionValidator, literals } from './schema.ts';
 import { requireToolOwner } from './lib/auth.ts';
 import { publicQuery, userMutation, userQuery } from './lib/functions.ts';
+import { clampPage } from './lib/paging.ts';
 import { enforceRateLimit } from './lib/rateLimits.ts';
 import { requireIsoDate } from './lib/time.ts';
 import { removeListing, toolAvailability } from './lib/tools.ts';
@@ -17,8 +18,6 @@ import type { QueryCtx } from './_generated/server';
 /** Listed tools the public page scans, and the most it shows. */
 export const PUBLIC_SCAN_MAX = 300;
 export const PUBLIC_RESULTS_MAX = 100;
-/** The largest page a signed-in list returns, whatever the client asks for. */
-export const PAGE_SIZE_MAX = 50;
 
 const availabilityValidator = literals(AVAILABILITIES);
 
@@ -54,12 +53,6 @@ const listedTools = (ctx: QueryCtx, { category }: Readonly<{ category?: Category
           q.eq('listing.status', 'listed').eq('category', category),
         )
         .order('desc');
-
-const clampPage = <T extends Readonly<{ numItems: number }>>(paginationOpts: T): T => ({
-  ...paginationOpts,
-  // Whole items between 1 and the maximum, whatever the client sent.
-  numItems: Math.min(Math.max(Math.trunc(paginationOpts.numItems) || 1, 1), PAGE_SIZE_MAX),
-});
 
 const withAvailability = (
   ctx: QueryCtx,

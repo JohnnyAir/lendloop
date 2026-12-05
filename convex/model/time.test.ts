@@ -99,6 +99,8 @@ describe('parseLoanRange', () => {
     ['a 31-day loan', '2027-01-10', '2027-02-09', 'too_long'],
     ['an end before the start', '2027-01-12', '2027-01-11', 'end_before_start'],
     ['a start yesterday', '2027-01-09', '2027-01-12', 'start_in_past'],
+    ['a start 90 days ahead', '2027-04-10', '2027-04-10', 'ok'],
+    ['a start 91 days ahead', '2027-04-11', '2027-04-11', 'too_far_ahead'],
     ['a date that does not exist', '2027-02-27', '2027-02-30', 'invalid_date'],
     ['a malformed start', 'tomorrow', '2027-01-12', 'invalid_date'],
   ])('given %s, should return %s', (_label, startDate, endDate, expected) => {

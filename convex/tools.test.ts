@@ -5,7 +5,8 @@ import type { Id } from './_generated/dataModel';
 import { addDays, toLocalDate, type IsoDate } from './model/time.ts';
 import { createIdentity, createTest, outcomeOf } from './test.setup.ts';
 import type { Category } from './model/validators.ts';
-import { PAGE_SIZE_MAX, PUBLIC_RESULTS_MAX, PUBLIC_SCAN_MAX } from './tools.ts';
+import { PAGE_SIZE_MAX } from './lib/paging.ts';
+import { PUBLIC_RESULTS_MAX, PUBLIC_SCAN_MAX } from './tools.ts';
 
 type Test = ReturnType<typeof createTest>;
 

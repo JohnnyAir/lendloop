@@ -7,6 +7,9 @@ export type IsoDate = string & { readonly __brand: 'IsoDate' };
 /** Longest loan, counting the start and end dates. */
 export const LOAN_MAX_DAYS = 30;
 
+/** How far ahead a loan may start. Bounds the loans a tool can have booked at once. */
+export const BOOKING_HORIZON_DAYS = 90;
+
 export type DateRange = Readonly<{ startDate: IsoDate; endDate: IsoDate }>;
 
 const DAY_MS = 86_400_000;
@@ -59,10 +62,13 @@ export type LoanRangeResult =
   | Readonly<{ ok: true; range: DateRange }>
   | Readonly<{
       ok: false;
-      reason: 'invalid_date' | 'end_before_start' | 'start_in_past' | 'too_long';
+      reason: 'invalid_date' | 'end_before_start' | 'start_in_past' | 'too_far_ahead' | 'too_long';
     }>;
 
-/** Checks a requested loan range against today's date (`asOf`) and the longest allowed loan. */
+/**
+ * Checks a requested loan range against today's date (`asOf`), the booking horizon and the
+ * longest allowed loan.
+ */
 export const parseLoanRange = ({
   startDate,
   endDate,
@@ -73,6 +79,7 @@ export const parseLoanRange = ({
   if (start === null || end === null) return { ok: false, reason: 'invalid_date' };
   if (end < start) return { ok: false, reason: 'end_before_start' };
   if (start < asOf) return { ok: false, reason: 'start_in_past' };
+  if (start > addDays(asOf, BOOKING_HORIZON_DAYS)) return { ok: false, reason: 'too_far_ahead' };
   const range = { startDate: start, endDate: end };
   if (countLoanDays(range) > LOAN_MAX_DAYS) return { ok: false, reason: 'too_long' };
   return { ok: true, range };

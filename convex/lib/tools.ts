@@ -7,7 +7,8 @@ import {
   type DatedRequest,
   type RemovalReason,
 } from '../model/requests.ts';
-import { parseIsoDate, type IsoDate } from '../model/time.ts';
+import type { IsoDate } from '../model/time.ts';
+import { cancelForRemovedListing, toStoredRange } from './requests.ts';
 
 /**
  * The tool's earliest-starting approved, unreturned loan that has started by `asOf`, if any.
@@ -25,12 +26,7 @@ const findEarliestStartedLoan = async (
       q.eq('toolId', toolId).eq('state.status', 'approved').lte('startDate', asOf),
     )
     .first();
-  if (loan === null) return null;
-  const start = parseIsoDate(loan.startDate);
-  const end = parseIsoDate(loan.endDate);
-  // Dates are validated on write; a row that fails here is corrupt and must not look free.
-  if (start === null || end === null) throw new Error('Stored loan has an invalid date');
-  return { startDate: start, endDate: end, state: loan.state };
+  return loan === null ? null : { ...toStoredRange(loan), state: loan.state };
 };
 
 /** The tool's availability on `asOf`. */
@@ -43,8 +39,9 @@ export const toolAvailability = async (
 };
 
 /**
- * Soft-deletes a listing so loan history stays intact. An owner cannot remove a tool that is
- * on loan or overdue (LOAN_ACTIVE); an admin can, and the loan stays visible until returned.
+ * Soft-deletes a listing so loan history stays intact, and cancels its pending requests and
+ * not-yet-started loans. An owner cannot remove a tool that is on loan or overdue
+ * (LOAN_ACTIVE); an admin can, and the loan stays visible until returned.
  */
 export const removeListing = async (
   ctx: MutationCtx,
@@ -69,4 +66,5 @@ export const removeListing = async (
     listing: { status: 'removed', removedBy, removedAt: now, reason },
     updatedAt: now,
   });
+  await cancelForRemovedListing(ctx, { toolId: tool._id, now, asOf });
 };
