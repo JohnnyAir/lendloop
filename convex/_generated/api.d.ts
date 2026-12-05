@@ -24,6 +24,7 @@ import type * as lib_rateLimits from "../lib/rateLimits.js";
 import type * as lib_requests from "../lib/requests.js";
 import type * as lib_time from "../lib/time.js";
 import type * as lib_tools from "../lib/tools.js";
+import type * as lib_users from "../lib/users.js";
 import type * as model_delivery from "../model/delivery.js";
 import type * as model_errors from "../model/errors.js";
 import type * as model_notifications from "../model/notifications.js";
@@ -57,6 +58,7 @@ declare const fullApi: ApiFromModules<{
   "lib/requests": typeof lib_requests;
   "lib/time": typeof lib_time;
   "lib/tools": typeof lib_tools;
+  "lib/users": typeof lib_users;
   "model/delivery": typeof model_delivery;
   "model/errors": typeof model_errors;
   "model/notifications": typeof model_notifications;
