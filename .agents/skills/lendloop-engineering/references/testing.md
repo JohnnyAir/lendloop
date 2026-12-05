@@ -34,7 +34,7 @@ describe('canTransition', () => {
 });
 ```
 
-- Name the test `given: …, should: …`. Capture `actual` and `expected` in
+- Name the test `given …, should …`. Capture `actual` and `expected` in
   variables; blank line before `actual`, none between `actual` and `expected`,
   blank line before the assertion.
 - Prefer `toEqual` with specific values. Avoid `expect.any(...)` and broad

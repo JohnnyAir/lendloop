@@ -13,9 +13,10 @@ export type GateResult = Readonly<{
 /** A wave runs in parallel; a later wave starts only when every gate before it passed. */
 export type Waves = readonly (readonly string[])[];
 
-type PackageJson = Readonly<{
+export type PackageJson = Readonly<{
   scripts?: Readonly<Record<string, string>>;
   dependencies?: Readonly<Record<string, string>>;
+  devDependencies?: Readonly<Record<string, string>>;
 }>;
 
 const FAST_GATES = [
@@ -57,12 +58,14 @@ export const parseProfile = (value = 'agent'): Profile => {
   }
 };
 
-const notRun = (name: string): GateResult => ({
-  name,
-  status: 'not-run',
-  durationMs: 0,
-  output: '',
-});
+/** A result for a gate that did not run. */
+export const skipGate =
+  (status: 'missing' | 'not-run') =>
+  (name: string): GateResult => ({ name, status, durationMs: 0, output: '' });
+
+/** Missing gates fail the run; every other planned gate is reported as not-run. */
+export const reportMissing = (waves: Waves, missing: readonly string[]): readonly GateResult[] =>
+  waves.flat().map((name) => skipGate(missing.includes(name) ? 'missing' : 'not-run')(name));
 
 /** Runs waves in order; once a wave fails, every later gate is reported as not-run. */
 export const runWaves = async (
@@ -73,7 +76,10 @@ export const runWaves = async (
   if (current === undefined) return [];
   const results = await Promise.all(current.map(runGate));
   const isGreen = results.every(({ status }) => status === 'pass');
-  return [...results, ...(isGreen ? await runWaves(rest, runGate) : rest.flat().map(notRun))];
+  return [
+    ...results,
+    ...(isGreen ? await runWaves(rest, runGate) : rest.flat().map(skipGate('not-run'))),
+  ];
 };
 
 export const isPassing = (results: readonly GateResult[]): boolean =>

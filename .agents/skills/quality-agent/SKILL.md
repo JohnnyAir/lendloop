@@ -81,7 +81,8 @@ You are the coordinator. Reviewer output is candidate findings, not facts.
 
 Any confirmed security finding that lets a user read or change data they do not
 own, act beyond their role, forge or replay a webhook, or leak a secret or PII is
-a blocker. No quotas: an empty finding list is a valid outcome.
+a blocker. Any new `pragma: allowlist secret` marker is at least a major that needs a
+human's sign-off. No quotas: an empty finding list is a valid outcome.
 
 ## 5. Report
 

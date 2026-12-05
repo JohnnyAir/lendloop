@@ -8,7 +8,8 @@ every security review also accounts for.
 
 - Users' personal data: name, email, contact details, borrowing history.
 - Who owns which tool (hidden from the public page).
-- Roles (admin, Trusted Lender) and the actions they unlock.
+- Roles (`admin`, `user`) and the "Trusted Lender" mark an admin sets on a
+  lender.
 - Secrets: Clerk secret key, Convex deploy key, both webhook HMAC secrets, any
   notification provider token (email/Slack/Discord).
 
@@ -33,7 +34,8 @@ every security review also accounts for.
   call `requireAdmin`. Role never comes from args or client state.
 - Approve/decline: only the tool owner. Return: only the loan's parties as the
   design allows. Borrow: not your own tool.
-- The public tool query returns name, category and availability only.
+- The public tool query returns available tools only, with name and category
+  (PUB-2). No owner fields and no ids that lead to the owner.
 - Next.js routes and Server Actions re-check auth; middleware alone is not
   enough for data access.
 
@@ -55,9 +57,12 @@ every security review also accounts for.
 ### Webhooks and secrets (A04, A07, A08)
 
 - Signing contract in [n8n integration](n8n-integration.md) is followed in both
-  directions: verify before parse, raw body, replay window, constant-time compare.
+  directions: method and path bound into the signature, verify before parse, raw
+  body, replay window, constant-time compare.
 - No secret in source, tests, fixtures, logs, error messages or exported
-  workflow JSON. `.env*` files other than `.env.example` are git-ignored.
+  workflow JSON. `.env*` files other than `.env.example` are git-ignored, and so
+  is n8n's local data directory (it holds the encryption key and credentials).
+- A new `pragma: allowlist secret` marker needs a human's sign-off.
 - Separate secrets per direction; a missing secret fails closed.
 
 ### Configuration (A02)

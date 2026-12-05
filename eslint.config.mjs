@@ -4,6 +4,22 @@ import functional from 'eslint-plugin-functional';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+const RESTRICTED_SYNTAX = [
+  {
+    selector: 'TSEnumDeclaration',
+    message: 'Use a string literal union or an `as const` object instead of an enum.',
+  },
+  {
+    selector: 'CallExpression[callee.type=/FunctionExpression$/]',
+    message: 'Avoid IIFEs. Use a named function or module scope.',
+  },
+];
+
+const NO_DEFAULT_EXPORT = {
+  selector: 'ExportDefaultDeclaration',
+  message: 'Use named exports. Default exports are only for files a framework loads by convention.',
+};
+
 /**
  * Lint rules are the mechanical half of the style constitution
  * (.agents/skills/lendloop-engineering/references/typescript-fp.md).
@@ -14,7 +30,10 @@ export default tseslint.config(
     ignores: [
       'node_modules/',
       '.next/',
+      'out/',
+      'dist/',
       'coverage/',
+      '.claude/worktrees/',
       'convex/_generated/',
       'n8n/',
       'next-env.d.ts',
@@ -66,18 +85,17 @@ export default tseslint.config(
       'prefer-const': 'error',
       'prefer-arrow-callback': 'error',
       'func-style': ['error', 'expression'],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'TSEnumDeclaration',
-          message: 'Use a string literal union or an `as const` object instead of an enum.',
-        },
-        {
-          selector: 'CallExpression[callee.type=/FunctionExpression$/]',
-          message: 'Avoid IIFEs. Use a named function or module scope.',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX, NO_DEFAULT_EXPORT],
     },
+  },
+  {
+    // Files that a framework or tool imports by convention must default-export.
+    files: [
+      '*.config.{js,mjs,cjs,ts,mts}',
+      'app/**/{page,layout,loading,error,not-found,template,default,route,global-error}.{ts,tsx}',
+      'middleware.ts',
+    ],
+    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX] },
   },
   {
     files: ['**/*.{js,mjs,cjs}'],

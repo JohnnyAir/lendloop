@@ -1,9 +1,11 @@
 # TypeScript and functional style
 
 Write code that is short, pure where possible, and hard to misuse. ESLint
-(`eslint.config.mjs`) enforces the mechanical parts; this guide covers judgment.
-Where the linter and this guide disagree, the linter wins and the guide is
-fixed.
+(`eslint.config.mjs`) enforces much of this (no `let`, loops, classes, `this`,
+mutation, enums, IIFEs, default exports, floating promises, non-exhaustive
+switches). The rest — `readonly` types, `||` versus `??` on non-nullable values,
+naming, structure — is reviewer judgment. Where the linter and this guide
+disagree, the linter wins and the guide is fixed.
 
 ## Principles
 
@@ -22,8 +24,9 @@ fixed.
   shared types and arrays. No `let`, no `push`/`splice`/`sort` on shared data
   (use `toSorted`, `toSpliced`, `with`).
 - `map`/`filter`/`reduce`/`flatMap` over loops. No `for`, `while`, `for…in`.
-- No `class`, `extends` or `this`. Compose functions and data. (Framework
-  requirements are the only exception, and they are rare in this stack.)
+- No `class`, `extends` or `this`. Compose functions and data.
+- Named exports only. The exception is files a framework loads by convention
+  (Next.js `page`/`layout`/`route` files, `*.config.*`), which ESLint allows.
 - Model states with discriminated unions and exhaustive `switch` (the
   `switch-exhaustiveness-check` rule enforces it). No enums: use string literal
   unions or `as const` objects.
@@ -35,7 +38,7 @@ fixed.
 - `async`/`await` over raw promise chains. Every promise is awaited or
   returned (`no-floating-promises`).
 - Strict equality only. No `any`; use `unknown` and narrow, or a validator.
-- No IIFEs. Named exports. Group by feature, not by technical type.
+- No IIFEs. Group by feature, not by technical type.
 - Parse, don't validate: turn untrusted input into a typed value once at the
   boundary (Convex `v` validators, a schema for webhook bodies), then trust the
   type inside.

@@ -9,6 +9,7 @@ the items a task touches. IDs are stable so findings and PRs can cite them.
   ("Borrow what you need. Lend what you don't.").
 - PUB-2 Read-only list of available tools from Convex: **name and category
   only**. No owner name, email, id, or anything that identifies the lender.
+  Availability is the filter, not a returned field.
 - PUB-3 "Sign in to lend or borrow" button wired to Clerk.
 
 ## Signed-in experience
@@ -24,20 +25,25 @@ the items a task touches. IDs are stable so findings and PRs can cite them.
 
 ## Roles and rules (enforced in Convex, not only the UI)
 
-| Action                         | user                                                        | admin                             |
-| ------------------------------ | ----------------------------------------------------------- | --------------------------------- |
-| Create a listing               | own                                                         | own                               |
-| Edit / delete a listing        | own only                                                    | delete any ("remove any listing") |
-| Request to borrow              | yes (not own tool)                                          | yes (not own tool)                |
-| Approve / decline a request    | own tools only                                              | own tools only                    |
-| Mark returned                  | loans on own tools (or own borrowing, if the design allows) | same                              |
-| View loans                     | involving self only                                         | all loans                         |
-| Mark a lender "Trusted Lender" | no                                                          | yes                               |
+| Action                                         | user                                                        | admin                             |
+| ---------------------------------------------- | ----------------------------------------------------------- | --------------------------------- |
+| Create a listing                               | own                                                         | own                               |
+| Edit / delete a listing                        | own only                                                    | delete any ("remove any listing") |
+| Request to borrow                              | yes, not own tool (derived rule)                            | yes, not own tool                 |
+| Approve / decline a request                    | own tools only                                              | own tools only                    |
+| Mark returned                                  | loans on own tools (or own borrowing, if the design allows) | same                              |
+| View loans                                     | involving self only                                         | all loans                         |
+| Mark a lender "Trusted Lender"                 | no                                                          | yes                               |
+| Any other request or loan action (e.g. cancel) | tool owner or borrower only                                 | same; admin may view all          |
 
 - RBAC-1 Every rule above is enforced inside Convex functions. UI hiding is a
   convenience, never the control.
 - RBAC-2 Role comes from a server-trusted source; a client can never set or
   claim its own role.
+- RBAC-3 A user acts only on requests involving their own tools or their own
+  borrowing. Any request or loan action not listed above follows this rule.
+- Roles are `admin` and `user`. "Trusted Lender" is a mark an admin sets on a
+  lender, not a role.
 
 ## Automation (n8n)
 
