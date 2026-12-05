@@ -1,14 +1,17 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { buildContentSecurityPolicy, createNonce } from '@/lib/security-headers';
+import { buildContentSecurityPolicy, createNonce, toEnvironment } from '@/lib/security-headers';
 
 const CSP_HEADER = 'Content-Security-Policy';
 
-/** Adds a per-request nonce CSP. Next.js reads the nonce from the request header while rendering. */
+/**
+ * Adds a per-request nonce CSP. Next.js reads the nonce from the request header while
+ * rendering, so the policy is set on the forwarded request as well as on the response.
+ */
 export const proxy = (request: NextRequest): NextResponse => {
   const nonce = createNonce();
   const policy = buildContentSecurityPolicy({
     nonce,
-    isDevelopment: process.env.NODE_ENV === 'development',
+    environment: toEnvironment(process.env.NODE_ENV),
     convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
     clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
   });
@@ -21,15 +24,8 @@ export const proxy = (request: NextRequest): NextResponse => {
 };
 
 export const config = {
+  // Every page, prefetches included. Static images get the fallback policy from next.config.ts.
   matcher: [
-    {
-      // Pages only: static assets carry no inline scripts, and prefetches reuse the page's policy.
-      source:
-        '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
-      missing: [
-        { type: 'header', key: 'next-router-prefetch' },
-        { type: 'header', key: 'purpose', value: 'prefetch' },
-      ],
-    },
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 };

@@ -39,27 +39,30 @@ protected by deterministic checks.
 ```text
 app/                 Next.js App Router routes (thin: compose features)
   (public)/          signed-out landing page and public tool list
-  (app)/app/         signed-in views: tools, my listings, my/incoming requests, admin
+  (app)/app/         signed-in views: tools, my listings, my/incoming requests, admin (planned)
   layout.tsx         root layout: theme, header, footer, CSP nonce
 components/ui/       shadcn-generated primitives (owned code, linted like ours)
 components/          shared app shell pieces (site header, footer, status message)
-features/<name>/     feature UI, hooks and pure helpers, colocated tests
+features/<name>/     feature UI, hooks and pure helpers, colocated tests (planned)
 lib/                 framework-neutral helpers: `cn`, security headers
-proxy.ts             per-request nonce CSP (and Clerk route protection)
+proxy.ts             per-request nonce CSP (Clerk route protection planned)
 next.config.ts       static security headers
-convex/
+convex/              (planned)
   schema.ts          tables, indexes, validators
   model/             pure domain rules (no Convex server imports, no clock)
   lib/               ctx-bound helpers: authz wrappers, applyTransition, enqueueEvent
   *.ts               thin public/internal functions
   http.ts            signed HTTP endpoints for n8n
-n8n/workflows/       exported workflow JSON (no secrets, no pinData)
+n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)
 scripts/quality/     the quality:agent gate runner and guards
 ```
 
-Keep this table in step with the real layout, and update it in the same change.
-shadcn components are copied from the shadcn registry and adapted to the lint
-rules (arrow-function components, `import type`). Never relax a rule for them.
+Keep this table in step with the real layout, and update it in the same change;
+drop "(planned)" when a path lands. shadcn components come from the shadcn
+`new-york-v4` registry (the CLI, or the `apps/v4/registry` sources in the
+shadcn GitHub repository when the registry host is unreachable). Each file is
+kept whole, so it can be re-synced, and adapted only as the lint rules require
+(arrow-function components, `import type`). Never relax a rule for them.
 
 ## Rules that are easy to forget
 

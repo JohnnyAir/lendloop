@@ -2,9 +2,10 @@ import { describe, expect, test } from 'vitest';
 import type { CspInput } from './security-headers.ts';
 import {
   buildContentSecurityPolicy,
-  clerkFrontendApiOrigin,
+  toClerkFrontendApiOrigin,
   createNonce,
-  staticSecurityHeaders,
+  buildStaticSecurityHeaders,
+  toEnvironment,
   toHttpOrigin,
 } from './security-headers.ts';
 
@@ -14,10 +15,10 @@ const PUBLISHABLE_KEY = `pk_test_${ENCODED_HOST}`;
 
 const createInput = ({
   nonce = 'bm9uY2U=',
-  isDevelopment = false,
+  environment = 'production',
   convexUrl = 'https://happy-otter-123.convex.cloud',
   clerkPublishableKey = PUBLISHABLE_KEY,
-}: Partial<CspInput> = {}): CspInput => ({ nonce, isDevelopment, convexUrl, clerkPublishableKey });
+}: Partial<CspInput> = {}): CspInput => ({ nonce, environment, convexUrl, clerkPublishableKey });
 
 const directivesOf = (policy: string): ReadonlyMap<string, string> =>
   new Map(
@@ -49,7 +50,7 @@ describe('buildContentSecurityPolicy', () => {
 
   test('given development, should allow eval for React error stacks and skip the HTTPS upgrade', () => {
     const directives = directivesOf(
-      buildContentSecurityPolicy(createInput({ isDevelopment: true })),
+      buildContentSecurityPolicy(createInput({ environment: 'development' })),
     );
 
     const actual = {
@@ -97,7 +98,7 @@ describe('buildContentSecurityPolicy', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('should forbid framing, plugins and foreign base URIs and form targets', () => {
+  test('given production, should forbid framing, plugins and foreign base URIs and form targets', () => {
     const directives = directivesOf(buildContentSecurityPolicy(createInput()));
 
     const actual = {
@@ -121,9 +122,9 @@ describe('buildContentSecurityPolicy', () => {
   });
 });
 
-describe('clerkFrontendApiOrigin', () => {
+describe('toClerkFrontendApiOrigin', () => {
   test('given a well-formed publishable key, should return the encoded HTTPS origin', () => {
-    const actual = clerkFrontendApiOrigin(PUBLISHABLE_KEY);
+    const actual = toClerkFrontendApiOrigin(PUBLISHABLE_KEY);
     const expected = 'https://clerk.example.accounts.dev';
 
     expect(actual).toEqual(expected);
@@ -141,7 +142,7 @@ describe('clerkFrontendApiOrigin', () => {
       `pk_test_${Buffer.from('evil.dev; script-src *$').toString('base64')}`,
     ],
   ])('given %s, should return null', (_label, key) => {
-    const actual = clerkFrontendApiOrigin(key);
+    const actual = toClerkFrontendApiOrigin(key);
     const expected = null;
 
     expect(actual).toEqual(expected);
@@ -162,7 +163,7 @@ describe('toHttpOrigin', () => {
 });
 
 describe('createNonce', () => {
-  test('should return a different base64 value of 16 random bytes each call', () => {
+  test('given two calls, should return different base64 values of 16 random bytes', () => {
     const first = createNonce();
     const second = createNonce();
 
@@ -176,25 +177,43 @@ describe('createNonce', () => {
   });
 });
 
-describe('staticSecurityHeaders', () => {
-  test('given production, should send nosniff, a referrer policy, framing denial and HSTS', () => {
-    const actual = staticSecurityHeaders({ isProduction: true }).map(({ key }) => key);
+describe('buildStaticSecurityHeaders', () => {
+  const COMMON = [
+    { key: 'X-Content-Type-Options', value: 'nosniff' },
+    { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+    { key: 'X-Frame-Options', value: 'DENY' },
+    {
+      key: 'Permissions-Policy',
+      value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
+    },
+  ];
+
+  test('given production, should send the common headers and HSTS', () => {
+    const actual = buildStaticSecurityHeaders({ environment: 'production' });
     const expected = [
-      'X-Content-Type-Options',
-      'Referrer-Policy',
-      'X-Frame-Options',
-      'Permissions-Policy',
-      'Strict-Transport-Security',
+      ...COMMON,
+      { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
     ];
 
     expect(actual).toEqual(expected);
   });
 
-  test('given development, should not send HSTS', () => {
-    const actual = staticSecurityHeaders({ isProduction: false }).some(
-      ({ key }) => key === 'Strict-Transport-Security',
-    );
-    const expected = false;
+  test('given development, should send the common headers without HSTS', () => {
+    const actual = buildStaticSecurityHeaders({ environment: 'development' });
+    const expected = COMMON;
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('toEnvironment', () => {
+  test.each([
+    ['development', 'development'],
+    ['production', 'production'],
+    ['test', 'production'],
+    [undefined, 'production'],
+  ] as const)('given NODE_ENV %s, should return %s', (nodeEnv, expected) => {
+    const actual = toEnvironment(nodeEnv);
 
     expect(actual).toEqual(expected);
   });

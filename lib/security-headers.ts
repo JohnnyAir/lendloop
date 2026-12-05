@@ -3,11 +3,18 @@
  * nonce, and `next.config.ts` applies the static set.
  */
 
-export type HeaderEntry = Readonly<{ key: string; value: string }>;
+type HeaderEntry = Readonly<{ key: string; value: string }>;
+
+/** The runtime the headers are built for; anything but `development` gets the strict set. */
+export type Environment = 'development' | 'production';
+
+/** Maps `NODE_ENV` to an Environment. Unknown values (such as `test`) count as production. */
+export const toEnvironment = (nodeEnv: string | undefined): Environment =>
+  nodeEnv === 'development' ? 'development' : 'production';
 
 export type CspInput = Readonly<{
   nonce: string;
-  isDevelopment: boolean;
+  environment: Environment;
   /** `NEXT_PUBLIC_CONVEX_URL`; when missing or invalid, Convex connections are not allowed. */
   convexUrl: string | undefined;
   /** `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`; the Clerk Frontend API origin is derived from it. */
@@ -27,13 +34,13 @@ export const toHttpOrigin = (value: string | undefined): string | null => {
 };
 
 /** The WebSocket origin that pairs with an http(s) origin (`https:` → `wss:`). */
-export const toWebSocketOrigin = (httpOrigin: string): string => httpOrigin.replace(/^http/, 'ws');
+const toWebSocketOrigin = (httpOrigin: string): string => httpOrigin.replace(/^http/, 'ws');
 
 /**
  * The Clerk Frontend API origin encoded in a publishable key
  * (`pk_<env>_` + base64 of `<host>$`), or null when the key is malformed.
  */
-export const clerkFrontendApiOrigin = (publishableKey: string | undefined): string | null => {
+export const toClerkFrontendApiOrigin = (publishableKey: string | undefined): string | null => {
   const encoded = PUBLISHABLE_KEY_PATTERN.exec(publishableKey ?? '')?.[2];
   if (encoded === undefined) return null;
   const decoded = Buffer.from(encoded, 'base64').toString('utf8');
@@ -46,17 +53,19 @@ const presentSources = (...sources: readonly (string | null | false)[]): readonl
 
 /**
  * A nonce-based Content Security Policy that allows only this origin, Clerk and Convex.
- * Inline styles are allowed because Clerk and Radix set style attributes at runtime;
- * scripts always need the nonce.
+ * "Clerk" includes the two hosts its components load from: Cloudflare Turnstile (bot
+ * protection) and img.clerk.com (avatars). Inline styles are allowed because Clerk and Radix
+ * set style attributes at runtime; scripts always need the nonce.
  */
 export const buildContentSecurityPolicy = ({
   nonce,
-  isDevelopment,
+  environment,
   convexUrl,
   clerkPublishableKey,
 }: CspInput): string => {
+  const isDevelopment = environment === 'development';
   const convex = toHttpOrigin(convexUrl);
-  const clerk = clerkFrontendApiOrigin(clerkPublishableKey);
+  const clerk = toClerkFrontendApiOrigin(clerkPublishableKey);
   const directives: readonly (readonly [string, readonly string[]])[] = [
     ['default-src', ["'self'"]],
     [
@@ -96,10 +105,28 @@ export const buildContentSecurityPolicy = ({
 export const createNonce = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
 
+/**
+ * A strict policy for the static images the proxy skips. An SVG opened directly is a
+ * document that could run script, so it gets no script source at all.
+ */
+export const FALLBACK_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none';";
+
+/** next.config `source` patterns for the static images the proxy skips. */
+export const STATIC_IMAGE_SOURCES = [
+  '/favicon.ico',
+  '/:path*.svg',
+  '/:path*.png',
+  '/:path*.jpg',
+  '/:path*.jpeg',
+  '/:path*.gif',
+  '/:path*.webp',
+] as const;
+
 /** Headers that do not change per request. HSTS is sent only in production. */
-export const staticSecurityHeaders = ({
-  isProduction,
-}: Readonly<{ isProduction: boolean }>): readonly HeaderEntry[] => [
+export const buildStaticSecurityHeaders = ({
+  environment,
+}: Readonly<{ environment: Environment }>): readonly HeaderEntry[] => [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'X-Frame-Options', value: 'DENY' },
@@ -107,7 +134,7 @@ export const staticSecurityHeaders = ({
     key: 'Permissions-Policy',
     value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
   },
-  ...(isProduction
+  ...(environment === 'production'
     ? [{ key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' }]
     : []),
 ];

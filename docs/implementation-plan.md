@@ -243,7 +243,10 @@ Nothing is defined twice.
     - Exceeding a limit returns `RATE_LIMITED` (HTTP `429`).
 11. **Security headers.** These are set in `next.config.ts` and `proxy.ts`.
     - A nonce-based CSP, generated per request in `proxy.ts` and allowing only
-      Clerk and the Convex URL.
+      Clerk and the Convex URL. Clerk here includes the two hosts its
+      components need: Cloudflare Turnstile (`challenges.cloudflare.com`, bot
+      protection) and `img.clerk.com` (avatars). Static images, which the proxy
+      skips, get a fallback policy with no script source.
     - `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and
       `frame-ancestors 'none'`.
     - A Playwright smoke test catches a CSP that blocks Clerk or Convex.
