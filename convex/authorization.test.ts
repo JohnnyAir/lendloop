@@ -44,12 +44,14 @@ const PRIVILEGED_ARG_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * Every place in a validator tree that lets a client send a privilege: a field named in
- * PRIVILEGED_ARG_NAMES at any depth, or `any`/`record`, which accept field names unchecked.
+ * PRIVILEGED_ARG_NAMES at any depth, or `any`/`record`/`function`, whose contents are not
+ * checked here.
  */
 const findPrivilegeLeaks = (json: ValidatorJSON, path: string): readonly string[] => {
   switch (json.type) {
     case 'any':
     case 'record':
+    case 'function':
       return [`${path}: ${json.type}`];
     case 'object':
       return Object.entries(json.value).flatMap(([field, { fieldType }]) => [
@@ -68,7 +70,6 @@ const findPrivilegeLeaks = (json: ValidatorJSON, path: string): readonly string[
     case 'bytes':
     case 'literal':
     case 'id':
-    case 'function':
     case 'commitTs':
       return [];
   }
@@ -108,7 +109,7 @@ const listPublicFunctions = async () => {
 };
 
 describe('public Convex functions', () => {
-  const callAs = (kind: FunctionKind, name: string, args: Record<string, unknown>) => {
+  const callByKind = (kind: FunctionKind, name: string, args: Record<string, unknown>) => {
     const t = createTest();
     switch (kind) {
       case 'query':
@@ -136,7 +137,7 @@ describe('public Convex functions', () => {
     const outcomes = await Promise.all(
       functions.map(async ({ name, kind }) => {
         const args = SAMPLE_ARGS[name] ?? {};
-        return [name, await outcomeOf(callAs(kind, name, args))] as const;
+        return [name, await outcomeOf(callByKind(kind, name, args))] as const;
       }),
     );
 

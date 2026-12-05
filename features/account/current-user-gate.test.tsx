@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CurrentUserGate } from './current-user-gate.tsx';
 
@@ -52,6 +52,22 @@ describe('CurrentUserGate', () => {
       calls: ensureCurrent.mock.calls.length,
     };
     const expected = { app: false, loading: true, calls: 2 };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the sync fails, should show the error and retry on click', async () => {
+    ensureCurrent.mockRejectedValueOnce(new Error('network down'));
+    renderGate();
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await settle();
+
+    const actual = {
+      app: screen.queryByText('signed-in app') !== null,
+      calls: ensureCurrent.mock.calls.length,
+    };
+    const expected = { app: true, calls: 2 };
 
     expect(actual).toEqual(expected);
   });
