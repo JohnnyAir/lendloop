@@ -132,15 +132,16 @@ Nothing is defined twice.
    - Queries never read the clock. `asOf` changes only what a view displays.
      No write or authorization path reads it.
 5. **Availability.** A tool's availability is derived by
-   `deriveAvailability({ listing, approvedLoans, asOf })` and never stored:
+   `deriveAvailability({ listing, requests, asOf })` and never stored:
    - `removed`: the listing was removed.
    - `overdue`: an approved, unreturned loan has `endDate < asOf`.
    - `on_loan`: an approved, unreturned loan has `startDate <= asOf`.
    - `available`: otherwise.
 
    An unreturned loan blocks its tool until it is returned. One helper,
-   `effectiveEndDate({ loan, asOf })`, returns `max(endDate, asOf)`, and both
-   `deriveAvailability` and the approval overlap check use it. `isOverdue`
+   `effectiveEndDate({ range, asOf })`, returns `max(endDate, asOf)`, and both
+   `deriveAvailability` and the approval overlap check use it through
+   `blockedRange({ range, asOf })`. `isOverdue`
    is the only definition of overdue. Approving a request whose start date has
    passed fails with `EXPIRED`. Approving a request also auto-declines the pending
    requests that overlap it, in the same transaction.
@@ -327,7 +328,7 @@ These are the only transitions `transition()` allows:
 | `approved` | `returned`  | none              | tool owner, who confirms the tool is back      | borrower |
 
 Creating a request notifies the owner. Overdue is derived by
-`isOverdue({ loan, asOf })` (decision 5) and never stored. A loan due today is
+`isOverdue({ request, asOf })` (decision 5) and never stored. A loan due today is
 not overdue. "Mark returned" is owner-only, because the lender is the
 person who can confirm the tool is back.
 

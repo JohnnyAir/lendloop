@@ -146,6 +146,45 @@ export default tseslint.config(
     },
   },
   {
+    // The domain model is pure: no Convex server code and no clock. Callers pass the time in.
+    files: ['convex/model/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...RESTRICTED_SYNTAX,
+        NO_DEFAULT_EXPORT,
+        ...[
+          "MemberExpression[object.name='Date'][property.name='now']",
+          "MemberExpression[object.name='Date'][property.value='now']",
+          "MemberExpression[object.name='performance'][property.name='now']",
+          "MemberExpression[object.name='globalThis'][property.name='Date']",
+          "MemberExpression[object.name='globalThis'][property.value='Date']",
+          "VariableDeclarator[init.name='Date'] > ObjectPattern",
+          "NewExpression[callee.name='Date'][arguments.length=0]",
+        ].map((selector) => ({
+          selector,
+          message: 'convex/model is pure: take the time as an argument.',
+        })),
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'convex/server', message: 'convex/model is pure: no Convex server code.' },
+          ],
+          patterns: [
+            {
+              // Model files import only each other: parent paths and the `@/` alias reach
+              // generated code, the ctx-bound helpers in convex/lib and the function modules.
+              group: ['../**', '@/**', '**/_generated/**', 'convex/server/*'],
+              message: 'convex/model is pure: no Convex server code.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.{js,mjs,cjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
