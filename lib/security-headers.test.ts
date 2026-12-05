@@ -5,6 +5,7 @@ import {
   toClerkFrontendApiOrigin,
   createNonce,
   buildStaticSecurityHeaders,
+  FALLBACK_CONTENT_SECURITY_POLICY,
   toEnvironment,
   toHttpOrigin,
 } from './security-headers.ts';
@@ -214,6 +215,27 @@ describe('toEnvironment', () => {
     [undefined, 'production'],
   ] as const)('given NODE_ENV %s, should return %s', (nodeEnv, expected) => {
     const actual = toEnvironment(nodeEnv);
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('FALLBACK_CONTENT_SECURITY_POLICY', () => {
+  test('given a directly opened image, should deny every source but images and sandbox it', () => {
+    const directives = directivesOf(FALLBACK_CONTENT_SECURITY_POLICY);
+
+    const actual = {
+      defaultSrc: directives.get('default-src'),
+      hasScriptSrc: directives.has('script-src'),
+      sandboxed: directives.has('sandbox'),
+      frameAncestors: directives.get('frame-ancestors'),
+    };
+    const expected = {
+      defaultSrc: "'none'",
+      hasScriptSrc: false,
+      sandboxed: true,
+      frameAncestors: "'none'",
+    };
 
     expect(actual).toEqual(expected);
   });

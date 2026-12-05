@@ -116,7 +116,7 @@ export const FALLBACK_CONTENT_SECURITY_POLICY =
 export const STATIC_IMAGE_EXTENSIONS = ['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico'] as const;
 
 /** next.config `source` patterns for the static images the proxy skips. */
-export const STATIC_IMAGE_SOURCES = STATIC_IMAGE_EXTENSIONS.map(
+export const STATIC_IMAGE_SOURCES: readonly string[] = STATIC_IMAGE_EXTENSIONS.map(
   (extension) => `/:path*.${extension}`,
 );
 
