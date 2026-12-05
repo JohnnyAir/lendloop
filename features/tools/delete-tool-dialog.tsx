@@ -22,15 +22,39 @@ type Removal =
   | Readonly<{ status: 'removing' }>
   | Readonly<{ status: 'failed'; message: string }>;
 
+/**
+ * Who removes the listing. An owner cannot remove a tool out on loan; an admin can, and the
+ * loan in progress stays until it is returned.
+ */
+const SCOPES = {
+  owner: {
+    mutation: api.tools.remove,
+    description:
+      'Neighbours will no longer see it. Its open requests and loans that have not started will be cancelled. This cannot be undone.',
+  },
+  admin: {
+    mutation: api.admin.removeTool,
+    description:
+      'Neighbours will no longer see it. Its open requests and loans that have not started will be cancelled, and a loan in progress stays until it is returned. This cannot be undone.',
+  },
+} as const;
+
 type DeleteToolDialogProps = Readonly<{
   toolId: Id<'tools'>;
   name: string;
   trigger: ReactNode;
+  scope?: keyof typeof SCOPES;
 }>;
 
-/** Asks before removing one of the caller's listings; the server refuses one out on loan. */
-export const DeleteToolDialog = ({ toolId, name, trigger }: DeleteToolDialogProps) => {
-  const remove = useMutation(api.tools.remove);
+/** Asks before removing a listing, as its owner or as an admin. The server enforces who may. */
+export const DeleteToolDialog = ({
+  toolId,
+  name,
+  trigger,
+  scope = 'owner',
+}: DeleteToolDialogProps) => {
+  const { mutation, description } = SCOPES[scope];
+  const remove = useMutation(mutation);
   const [open, setOpen] = useState(false);
   const [removal, setRemoval] = useState<Removal>({ status: 'idle' });
 
@@ -60,10 +84,7 @@ export const DeleteToolDialog = ({ toolId, name, trigger }: DeleteToolDialogProp
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Neighbours will no longer see it. Its open requests and loans that have not started will
-            be cancelled. This cannot be undone.
-          </AlertDialogDescription>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         {removal.status === 'failed' && (
           <p role="alert" className="text-sm text-destructive">

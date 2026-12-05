@@ -1,0 +1,394 @@
+// @vitest-environment edge-runtime
+import { describe, expect, test } from 'vitest';
+import { api, internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
+import type { Delivery } from './model/delivery.ts';
+import type { RequestState } from './model/requests.ts';
+import { addDays, toLocalDate } from './model/time.ts';
+import { createIdentity, createTest, outcomeOf } from './test.setup.ts';
+
+type Test = ReturnType<typeof createTest>;
+type Identity = ReturnType<typeof createIdentity>;
+
+const PAGE = { numItems: 50, cursor: null };
+const ALICE = createIdentity();
+const BOB = createIdentity({ subject: 'user_bob', givenName: 'Bob', email: 'bob@example.com' });
+const ADA = createIdentity({ subject: 'user_ada', givenName: 'Ada', email: 'ada@example.com' });
+
+/** Dates relative to the neighbourhood's real today, because mutations read the clock. */
+const today = toLocalDate(Date.now());
+const day = (offset: number) => addDays(today, offset);
+
+const TOOL = {
+  name: 'Cordless drill',
+  category: 'power_tools',
+  condition: 'good',
+  description: 'Two batteries included.',
+} as const;
+
+const signIn = async (t: Test, identity: Identity) => {
+  const as = t.withIdentity(identity);
+  const userId = await as.mutation(api.users.ensureCurrent, {});
+  return { as, userId };
+};
+
+/** Alice owns a listed drill, Bob borrows, and Ada is an admin. */
+const setup = async () => {
+  const t = createTest();
+  const alice = await signIn(t, ALICE);
+  const bob = await signIn(t, BOB);
+  const admin = await signIn(t, ADA);
+  await t.mutation(internal.admin.setRole, { email: 'ada@example.com', role: 'admin' });
+  const toolId = await alice.as.mutation(api.tools.create, TOOL);
+  return { t, alice, bob, admin, toolId };
+};
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+const insertRequest = (
+  { t, alice, bob, toolId }: Setup,
+  { from, to, state }: Readonly<{ from: number; to: number; state: RequestState }>,
+) =>
+  t.run((ctx) =>
+    ctx.db.insert('borrowRequests', {
+      toolId,
+      ownerId: alice.userId,
+      borrowerId: bob.userId,
+      startDate: day(from),
+      endDate: day(to),
+      state,
+    }),
+  );
+
+const insertEvent = (
+  t: Test,
+  {
+    requestId,
+    key,
+    delivery,
+  }: Readonly<{ requestId: Id<'borrowRequests'>; key: string; delivery: Delivery }>,
+) =>
+  t.run((ctx) =>
+    ctx.db.insert('automationEvents', {
+      requestId,
+      idempotencyKey: key,
+      notice: { kind: 'overdue_reminder', date: today },
+      delivery,
+    }),
+  );
+
+const APPROVED: RequestState = { status: 'approved', approvedAt: 0 };
+
+describe('admin access', () => {
+  type Call = (s: Setup, as: Setup['admin']['as'] | Test) => Promise<unknown>;
+  const CALLS: readonly (readonly [string, Call])[] = [
+    ['removeTool', (s, as) => as.mutation(api.admin.removeTool, { toolId: s.toolId })],
+    [
+      'listLoans',
+      (_s, as) =>
+        as.query(api.admin.listLoans, { status: 'approved', asOf: today, paginationOpts: PAGE }),
+    ],
+    ['listUsers', (_s, as) => as.query(api.admin.listUsers, { paginationOpts: PAGE })],
+    [
+      'setTrustedLender',
+      (s, as) => as.mutation(api.admin.setTrustedLender, { userId: s.alice.userId, trusted: true }),
+    ],
+  ];
+
+  test.each(CALLS)(
+    'given a signed-out caller, %s should answer UNAUTHENTICATED',
+    async (_name, call) => {
+      const s = await setup();
+
+      const actual = await outcomeOf(call(s, s.t));
+      const expected = 'UNAUTHENTICATED';
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  test.each(CALLS)('given a user, %s should answer FORBIDDEN', async (_name, call) => {
+    const s = await setup();
+
+    const actual = await outcomeOf(call(s, s.bob.as));
+    const expected = 'FORBIDDEN';
+
+    expect(actual).toEqual(expected);
+  });
+
+  test.each(CALLS)('given an admin, %s should be allowed', async (_name, call) => {
+    const s = await setup();
+
+    const actual = await outcomeOf(call(s, s.admin.as));
+    const expected = 'allowed';
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an admin who was demoted, should deny the next call', async () => {
+    const s = await setup();
+    await s.t.mutation(internal.admin.setRole, { email: 'ada@example.com', role: 'user' });
+
+    const actual = await outcomeOf(s.admin.as.query(api.admin.listUsers, { paginationOpts: PAGE }));
+    const expected = 'FORBIDDEN';
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin.removeTool', () => {
+  test('given a listed tool, should record admin_removed by the admin', async () => {
+    const s = await setup();
+    await s.admin.as.mutation(api.admin.removeTool, { toolId: s.toolId });
+
+    const listing = (await s.t.run((ctx) => ctx.db.get('tools', s.toolId)))?.listing;
+
+    const actual =
+      listing?.status === 'removed' ? { by: listing.removedBy, reason: listing.reason } : listing;
+    const expected = { by: s.admin.userId, reason: 'admin_removed' };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a loan in progress, a pending request and a later loan, should keep the loan in progress and cancel the rest', async () => {
+    const s = await setup();
+    const inProgress = await insertRequest(s, { from: -1, to: 1, state: APPROVED });
+    const later = await insertRequest(s, { from: 5, to: 6, state: APPROVED });
+    const pending = await insertRequest(s, { from: 3, to: 4, state: { status: 'pending' } });
+    await s.admin.as.mutation(api.admin.removeTool, { toolId: s.toolId });
+
+    const statusOf = async (id: Id<'borrowRequests'>) => {
+      const row = await s.t.run((ctx) => ctx.db.get('borrowRequests', id));
+      return row?.state.status === 'cancelled'
+        ? `cancelled:${row.state.reason}`
+        : row?.state.status;
+    };
+    const actual = {
+      inProgress: await statusOf(inProgress),
+      later: await statusOf(later),
+      pending: await statusOf(pending),
+    };
+    const expected = {
+      inProgress: 'approved',
+      later: 'cancelled:listing_removed',
+      pending: 'cancelled:listing_removed',
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an already removed tool, should answer NOT_FOUND', async () => {
+    const s = await setup();
+    await s.alice.as.mutation(api.tools.remove, { toolId: s.toolId });
+
+    const actual = await outcomeOf(s.admin.as.mutation(api.admin.removeTool, { toolId: s.toolId }));
+    const expected = 'NOT_FOUND';
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin.listLoans', () => {
+  test('given returned loans, should report them as returned', async () => {
+    const s = await setup();
+    await insertRequest(s, {
+      from: -9,
+      to: -8,
+      state: { status: 'returned', approvedAt: 0, returnedAt: 0 },
+    });
+
+    const actual = (
+      await s.admin.as.query(api.admin.listLoans, {
+        status: 'returned',
+        asOf: today,
+        paginationOpts: PAGE,
+      })
+    ).page.map(({ phase }) => phase);
+    const expected = ['returned'];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a malformed date, should answer INVALID_INPUT', async () => {
+    const s = await setup();
+
+    const actual = await outcomeOf(
+      s.admin.as.query(api.admin.listLoans, {
+        status: 'approved',
+        asOf: 'tomorrow',
+        paginationOpts: PAGE,
+      }),
+    );
+    const expected = 'INVALID_INPUT';
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given loans in each status, should return only the asked status with exactly the admin fields', async () => {
+    const s = await setup();
+    const current = await insertRequest(s, { from: -1, to: 1, state: APPROVED });
+    await insertRequest(s, {
+      from: -9,
+      to: -8,
+      state: { status: 'returned', approvedAt: 0, returnedAt: 0 },
+    });
+    await insertRequest(s, { from: 2, to: 3, state: { status: 'pending' } });
+
+    const actual = (
+      await s.admin.as.query(api.admin.listLoans, {
+        status: 'approved',
+        asOf: today,
+        paginationOpts: PAGE,
+      })
+    ).page;
+    const expected = [
+      {
+        requestId: current,
+        tool: { name: 'Cordless drill' },
+        owner: { firstName: 'Alice' },
+        borrower: { firstName: 'Bob' },
+        startDate: day(-1),
+        endDate: day(1),
+        phase: 'on_loan',
+        lastDeliveryStatus: 'none',
+      },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given current loans, should list the soonest due first, so overdue loans lead', async () => {
+    const s = await setup();
+    const dueLater = await insertRequest(s, { from: 4, to: 6, state: APPROVED });
+    const overdue = await insertRequest(s, { from: -5, to: -2, state: APPROVED });
+
+    const actual = (
+      await s.admin.as.query(api.admin.listLoans, {
+        status: 'approved',
+        asOf: today,
+        paginationOpts: PAGE,
+      })
+    ).page.map(({ requestId }) => requestId);
+    const expected = [overdue, dueLater];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given several automation events, should report the latest one', async () => {
+    const s = await setup();
+    const loan = await insertRequest(s, { from: -5, to: -2, state: APPROVED });
+    await insertEvent(s.t, {
+      requestId: loan,
+      key: 'first',
+      delivery: { status: 'delivered', attempts: 1, deliveredAt: 0 },
+    });
+    await insertEvent(s.t, {
+      requestId: loan,
+      key: 'second',
+      delivery: { status: 'failed', attempts: 5, failedAt: 0, errorCode: 'http_5xx' },
+    });
+
+    const actual = (
+      await s.admin.as.query(api.admin.listLoans, {
+        status: 'approved',
+        asOf: today,
+        paginationOpts: PAGE,
+      })
+    ).page.map(({ lastDeliveryStatus }) => lastDeliveryStatus);
+    const expected = ['failed'];
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin.listUsers', () => {
+  test('given users, should return exactly id, first name, role and the Trusted Lender mark, with no email', async () => {
+    const s = await setup();
+
+    const actual = (await s.admin.as.query(api.admin.listUsers, { paginationOpts: PAGE })).page;
+    const expected = [
+      { userId: s.admin.userId, firstName: 'Ada', role: 'admin', isTrustedLender: false },
+      { userId: s.bob.userId, firstName: 'Bob', role: 'user', isTrustedLender: false },
+      { userId: s.alice.userId, firstName: 'Alice', role: 'user', isTrustedLender: false },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin.setTrustedLender', () => {
+  const readMark = async (s: Setup) =>
+    // Read outside `t.run`, which turns an undefined result into null.
+    (await s.t.run((ctx) => ctx.db.get('users', s.alice.userId)))?.trustedLender;
+
+  test('given a lender marked trusted, should show the mark on their tools to every signed-in user', async () => {
+    const s = await setup();
+    await s.admin.as.mutation(api.admin.setTrustedLender, {
+      userId: s.alice.userId,
+      trusted: true,
+    });
+
+    const actual = (
+      await s.bob.as.query(api.tools.list, { asOf: today, paginationOpts: PAGE })
+    ).page.map(({ owner }) => owner);
+    const expected = [{ firstName: 'Alice', isTrustedLender: true }];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a mark set twice, should keep who set it first and when', async () => {
+    const s = await setup();
+    await s.admin.as.mutation(api.admin.setTrustedLender, {
+      userId: s.alice.userId,
+      trusted: true,
+    });
+    const first = await readMark(s);
+    await s.admin.as.mutation(api.admin.setTrustedLender, {
+      userId: s.alice.userId,
+      trusted: true,
+    });
+
+    const actual = { first: first?.markedBy, second: await readMark(s) };
+    const expected = { first: s.admin.userId, second: first };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a trusted lender, should clear the mark', async () => {
+    const s = await setup();
+    await s.admin.as.mutation(api.admin.setTrustedLender, {
+      userId: s.alice.userId,
+      trusted: true,
+    });
+    await s.admin.as.mutation(api.admin.setTrustedLender, {
+      userId: s.alice.userId,
+      trusted: false,
+    });
+
+    const actual = await readMark(s);
+    const expected = undefined;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a user that does not exist, should answer NOT_FOUND', async () => {
+    const s = await setup();
+    const ghost = await s.t.run(async (ctx) => {
+      const id = await ctx.db.insert('users', {
+        tokenIdentifier: 'gone',
+        firstName: 'Gone',
+        email: 'gone@example.com',
+        role: 'user',
+      });
+      await ctx.db.delete('users', id);
+      return id;
+    });
+
+    const actual = await outcomeOf(
+      s.admin.as.mutation(api.admin.setTrustedLender, { userId: ghost, trusted: true }),
+    );
+    const expected = 'NOT_FOUND';
+
+    expect(actual).toEqual(expected);
+  });
+});

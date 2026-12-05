@@ -175,6 +175,31 @@ export const isOverdue = ({
 }: Readonly<{ request: DatedRequest; asOf: IsoDate }>): boolean =>
   request.state.status === 'approved' && request.endDate < asOf;
 
+export const LOAN_PHASES = ['upcoming', 'on_loan', 'overdue', 'returned'] as const;
+
+export type LoanPhase = (typeof LOAN_PHASES)[number];
+
+/**
+ * Where a loan stands on `asOf`: not started, out, overdue (by `isOverdue`) or returned. A
+ * request that was never approved is not a loan, so it has no phase.
+ */
+export const loanPhase = ({
+  request,
+  asOf,
+}: Readonly<{ request: DatedRequest; asOf: IsoDate }>): LoanPhase | null => {
+  switch (request.state.status) {
+    case 'returned':
+      return 'returned';
+    case 'approved':
+      if (isOverdue({ request, asOf })) return 'overdue';
+      return request.startDate > asOf ? 'upcoming' : 'on_loan';
+    case 'pending':
+    case 'declined':
+    case 'cancelled':
+      return null;
+  }
+};
+
 export const REMOVAL_REASONS = ['owner_removed', 'admin_removed'] as const;
 
 export type RemovalReason = (typeof REMOVAL_REASONS)[number];

@@ -40,8 +40,8 @@ protected by deterministic checks.
 app/                 Next.js App Router routes (thin: compose features)
   (public)/          signed-out landing page and public tool list
   (auth)/            Clerk sign-in and sign-up pages
-  (app)/app/         signed-in views behind the account gate: dashboard; tools, listings,
-                     requests and admin (planned)
+  (app)/app/         signed-in views behind the account gate: dashboard; tools, listings, admin;
+                     requests (planned)
   layout.tsx         root layout: theme, header, footer, CSP nonce
 components/ui/       shadcn-generated primitives (owned code, linted like ours)
 components/          shared app shell pieces (site header, footer, status message)

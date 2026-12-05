@@ -10,6 +10,7 @@ import {
   blockedRange,
   effectiveEndDate,
   isOverdue,
+  loanPhase,
   doesLoanBlock,
   notificationKey,
   reminderKey,
@@ -218,6 +219,27 @@ describe('isOverdue', () => {
     ],
   ])('given %s, should return %s', (_label, request, expected) => {
     const actual = isOverdue({ request, asOf: AS_OF });
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('loanPhase', () => {
+  test.each([
+    ['an approved loan that starts tomorrow', createRequest(RANGES.startsTomorrow), 'upcoming'],
+    ['an approved loan that starts today', createRequest(RANGES.startsToday), 'on_loan'],
+    ['an approved loan due today', createRequest(RANGES.endsToday), 'on_loan'],
+    ['an approved loan that ended yesterday', createRequest(RANGES.endedYesterday), 'overdue'],
+    [
+      'a returned loan that ended yesterday',
+      createRequest(RANGES.endedYesterday, 'returned'),
+      'returned',
+    ],
+    ['a pending request', createRequest(RANGES.startsTomorrow, 'pending'), null],
+    ['a declined request', createRequest(RANGES.startsTomorrow, 'declined'), null],
+    ['a cancelled request', createRequest(RANGES.startsTomorrow, 'cancelled'), null],
+  ])('given %s, should return %s', (_label, request, expected) => {
+    const actual = loanPhase({ request, asOf: AS_OF });
 
     expect(actual).toEqual(expected);
   });
