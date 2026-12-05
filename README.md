@@ -222,6 +222,76 @@ signed JSON body, at `https://<deployment>.convex.site` (locally
   accepted, because they can carry email addresses or response bodies. A
   repeated `executionId` with a different body gets `409`.
 
+### n8n workflows
+
+Three workflows are exported in [`n8n/workflows/`](n8n/workflows/):
+
+| Workflow               | Trigger                       | What it does                                                                                                               |
+| ---------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `request-notification` | Webhook from Convex           | Verifies the signature (`401` and a normal end if it fails), claims the event, emails the recipient, completes it, answers |
+| `overdue-reminders`    | Daily at 08:00, Europe/London | Pages through overdue loans; for each, claims today's reminder, emails the borrower and completes it                       |
+| `error-handler`        | Error Trigger                 | Records the failure in Convex and emails the operator the workflow, failed node, execution id and error code only          |
+
+**Set up n8n locally** (once, after `npm run dev:stack`):
+
+1. Generate the two HMAC secrets, put them in `.env.local` as
+   `N8N_WEBHOOK_SECRET` and `CONVEX_WEBHOOK_SECRET`, restart the stack, and set
+   the same values in Convex:
+
+   ```bash
+   openssl rand -hex 32   # N8N_WEBHOOK_SECRET
+   openssl rand -hex 32   # CONVEX_WEBHOOK_SECRET
+   npm run dev:stack
+   npx convex env set N8N_WEBHOOK_SECRET <value>
+   npx convex env set CONVEX_WEBHOOK_SECRET <value>
+   npx convex env set N8N_REQUEST_WEBHOOK_URL http://n8n:5678/webhook/request-notification
+   ```
+
+2. In n8n (<http://127.0.0.1:5678>), create an **SMTP** credential named
+   `LendLoop SMTP`: host `mailpit`, port `1025`, no user, password or SSL.
+3. Import the workflows. They keep their ids, so the business workflows stay
+   linked to `error-handler` (id `lendloopErrorWf1`):
+
+   ```bash
+   docker compose --env-file .env.local cp n8n/workflows n8n:/tmp/workflows
+   docker compose --env-file .env.local exec n8n n8n import:workflow --separate --input=/tmp/workflows
+   ```
+
+4. Open each email node and pick the `LendLoop SMTP` credential (imports refer
+   to it by id, which differs per instance). If you imported under other ids,
+   set **Settings → Error workflow** to `error-handler` in both business
+   workflows.
+5. Publish (activate) all three workflows. n8n 2.x runs an error workflow
+   only when it is published, so an unpublished `error-handler` means failed
+   runs are not reported:
+
+   ```bash
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopNotifyWf
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopRemindWf
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopErrorWf1
+   ```
+
+To export after editing, run
+`n8n export:workflow --all --separate --output=/tmp/workflows` in the
+container, copy the files back, and check the diff: `npm run guard:n8n`
+rejects secrets, inline credentials, `pinData`, missing retries and swallowed
+errors.
+
+**How n8n gets the HMAC secrets.** Code nodes cannot read n8n credentials,
+external secrets need an n8n Enterprise licence, and Variables are readable by
+every workflow editor anyway. So the two HMAC secrets are passed to n8n as
+environment variables and read with `$env` (`N8N_BLOCK_ENV_ACCESS_IN_NODE=false`).
+They are the only secrets in n8n's environment: the encryption key is mounted
+as a file and the SMTP password lives in an n8n credential. The residual risk
+is that anyone who can edit workflows can read those two secrets, so keep n8n
+editor access to operators.
+
+**Data minimisation in n8n.** Emails are plain text, so user-entered names
+cannot become links or markup. The error workflow never forwards error
+messages. n8n keeps no execution data for successful runs; failed runs, which
+can include a recipient's email, are kept for 7 days for debugging
+(`EXECUTIONS_DATA_MAX_AGE=168`).
+
 ## Working in this repository
 
 - [Implementation plan](docs/implementation-plan.md) — architecture, data

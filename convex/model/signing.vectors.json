@@ -1,5 +1,5 @@
 {
-  "secret": "lendloop-shared-test-vector-never-use-this-value",
+  "secret": "lendloop-shared-test-vector-never-use-this-value-in-any-deployment",
   "vectors": [
     {
       "name": "n8n to Convex: claim a delivery",
@@ -7,15 +7,15 @@
       "method": "POST",
       "path": "/n8n/deliveries/claim",
       "body": "{\"kind\":\"overdue_reminder\",\"requestId\":\"jd7abc\"}",
-      "signature": "v1=45d5f6dafec76d1ee30fa0f9207e57434261a4fea4c3a521a71e09afe94cfad2"
+      "signature": "v1=04d8f0a05ed5c6e4fdd16367f53f40840b8777180a876d0e4cfa5bcab92d3d7c"
     },
     {
       "name": "Convex to n8n: request notification with non-ASCII text",
       "timestamp": "1800000300",
       "method": "POST",
       "path": "/webhook/request-notification",
-      "body": "{\"eventKey\":\"notify:jd7abc:approved\",\"type\":\"request.approved\",\"tool\":{\"name\":\"Débroussailleuse ✓\"}}",
-      "signature": "v1=b32cc0a09686d346ca14f8a9a978c0eb5e3c8624e27d565bf2dffd7d56f70a9b"
+      "body": "{\"eventKey\":\"notify:jd7abc:approved\",\"type\":\"request.approved\",\"recipient\":{\"email\":\"bob@example.com\",\"firstName\":\"Bob\"},\"tool\":{\"name\":\"Débroussailleuse ✓\"},\"dates\":{\"start\":\"2027-01-10\",\"end\":\"2027-01-12\"}}",
+      "signature": "v1=f46295a13d5a602700ec97b395bcdee1b8724e6a44b9ac37e08d39e2dbc911f4"
     }
   ]
 }

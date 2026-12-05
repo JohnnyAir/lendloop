@@ -525,8 +525,13 @@ workflow. The candidates, in order of preference:
    records the residual risk: anyone who can edit workflows can read those two
    secrets.
 
-The spike's result is written into this section and the README before any
-workflow is built.
+**Spike result (T13).** Option 2. The self-hosted n8n (2.x, community
+edition) has no external secrets without an Enterprise licence, Code nodes
+cannot read credentials, and Variables are readable by every editor. So the
+two HMAC secrets are passed as environment variables and read with `$env`,
+with `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`. Nothing else secret is in n8n's
+environment. Who can read them: anyone with workflow edit access in n8n, and
+anyone who can read the container's environment. The README records this.
 
 ## 8. Local stack: Docker (DEL-3)
 
