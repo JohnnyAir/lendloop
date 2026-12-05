@@ -9,6 +9,7 @@ import {
   addDays,
   BOOKING_HORIZON_DAYS,
   LOAN_MAX_DAYS,
+  parseDateRange,
   parseIsoDate,
   toLocalDate,
   type DateRange,
@@ -49,12 +50,7 @@ type BorrowDialogProps = Readonly<{ toolId: Id<'tools'>; name: string; trigger: 
 /** The server's ranges as dates; a malformed one cannot be shown or checked, so it is dropped. */
 const toDateRanges = (
   ranges: readonly Readonly<{ startDate: string; endDate: string }>[],
-): readonly DateRange[] =>
-  ranges.flatMap(({ startDate, endDate }) => {
-    const start = parseIsoDate(startDate);
-    const end = parseIsoDate(endDate);
-    return start === null || end === null ? [] : [{ startDate: start, endDate: end }];
-  });
+): readonly DateRange[] => ranges.flatMap((range) => parseDateRange(range) ?? []);
 
 /** The tool's bookings from today, so the borrower can pick free dates. */
 const BookedDates = ({ booked }: Readonly<{ booked: readonly DateRange[] | undefined }>) => {
@@ -80,7 +76,7 @@ const BookedDates = ({ booked }: Readonly<{ booked: readonly DateRange[] | undef
   );
 };
 
-type RequestFormProps = Readonly<{
+type BorrowFieldsProps = Readonly<{
   asOf: IsoDate;
   values: RequestFormValues;
   errors: RequestFormErrors;
@@ -90,14 +86,14 @@ type RequestFormProps = Readonly<{
 }>;
 
 /** The dates and note with their errors. Pure display: the dialog owns the state. */
-const RequestForm = ({
+const BorrowFields = ({
   asOf,
   values,
   errors,
   submission,
   onChange,
   onSubmit,
-}: RequestFormProps) => {
+}: BorrowFieldsProps) => {
   const lastStart = addDays(asOf, BOOKING_HORIZON_DAYS);
   const start = parseIsoDate(values.startDate);
   return (
@@ -193,10 +189,14 @@ export const BorrowDialog = ({ toolId, name, trigger }: BorrowDialogProps) => {
   const ranges = useQuery(api.requests.bookedRanges, open ? { toolId, asOf } : 'skip');
   const booked = ranges === undefined ? undefined : toDateRanges(ranges);
 
-  /** Starts a fresh request from today's date, unless one is still being sent. */
+  /**
+   * Starts a fresh request from today's date. A request still sending, or one that failed while
+   * the dialog was closed, keeps its dates and status so its outcome is never lost.
+   */
   const start = () => {
     if (submission.status === 'sending') return;
     setAsOf(toLocalDate(Date.now()));
+    if (submission.status === 'failed') return;
     setValues(EMPTY_REQUEST_FORM);
     setErrors({});
     setSubmission({ status: 'idle' });
@@ -255,7 +255,7 @@ export const BorrowDialog = ({ toolId, name, trigger }: BorrowDialogProps) => {
         ) : (
           <>
             <BookedDates booked={booked} />
-            <RequestForm
+            <BorrowFields
               asOf={asOf}
               values={values}
               errors={errors}

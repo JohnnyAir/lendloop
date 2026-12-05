@@ -5,7 +5,9 @@ import {
   type RequestChange,
   type RequestStatus,
 } from '@/convex/model/requests';
-import type { RequestActionName } from './request-action';
+
+/** The changes a party can make from the request lists. */
+export type RequestActionName = 'approve' | 'decline' | 'cancel' | 'markReturned';
 
 /** The button for each change a party can make; system changes have none. */
 const actionFor = (

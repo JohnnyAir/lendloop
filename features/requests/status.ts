@@ -1,6 +1,10 @@
-import type { Doc } from '@/convex/_generated/dataModel';
-import { isOverdue, type CancelReason, type DeclineReason } from '@/convex/model/requests';
-import { parseIsoDate, type IsoDate } from '@/convex/model/time';
+import {
+  isOverdue,
+  type CancelReason,
+  type DeclineReason,
+  type RequestState,
+} from '@/convex/model/requests';
+import { parseDateRange, type IsoDate } from '@/convex/model/time';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline';
 
@@ -9,7 +13,7 @@ export type StatusBadge = Readonly<{ label: string; variant: BadgeVariant }>;
 type RequestView = Readonly<{
   startDate: string;
   endDate: string;
-  state: Doc<'borrowRequests'>['state'];
+  state: RequestState;
 }>;
 
 const DECLINED: Readonly<Record<DeclineReason, string>> = {
@@ -25,10 +29,8 @@ const CANCELLED: Readonly<Record<CancelReason, string>> = {
 
 /** True for an approved loan past its end date, by the model's single definition of overdue. */
 export const isRequestOverdue = (request: RequestView, { asOf }: Readonly<{ asOf: IsoDate }>) => {
-  const startDate = parseIsoDate(request.startDate);
-  const endDate = parseIsoDate(request.endDate);
-  if (startDate === null || endDate === null) return false;
-  return isOverdue({ request: { startDate, endDate, state: request.state }, asOf });
+  const range = parseDateRange(request);
+  return range !== null && isOverdue({ request: { ...range, state: request.state }, asOf });
 };
 
 /** The badge a request shows: its status and reason, and Overdue for a late loan. */

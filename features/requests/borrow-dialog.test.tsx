@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConvexError } from 'convex/values';
 import { getFunctionName } from 'convex/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -191,6 +191,54 @@ describe('BorrowDialog', () => {
       calls: create.mock.calls.length,
     };
     const expected = { disabled: true, calls: 1 };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a request that fails after the dialog was closed, should show the failure on reopen', async () => {
+    const reject = vi.fn<(error: unknown) => void>();
+    create.mockReturnValue(
+      new Promise((_resolve, rejectWith) => {
+        reject.mockImplementation(rejectWith);
+      }),
+    );
+    openDialog();
+    choose('2027-01-11', '2027-01-12');
+    send();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await act(async () => {
+      reject(new ConvexError({ code: 'UNAVAILABLE' }));
+      await Promise.resolve();
+    });
+    open();
+
+    const actual = {
+      message: screen.getByRole('alert').textContent,
+      start: screen.getByLabelText<HTMLInputElement>('Start date').value,
+    };
+    const expected = {
+      message: 'The tool is already booked for some of those dates. Please choose other dates.',
+      start: '2027-01-11',
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the form submitted twice, as by pressing Enter, should send one request', () => {
+    create.mockReturnValue(new Promise(() => undefined));
+    openDialog();
+    choose('2027-01-11', '2027-01-12');
+    const form = screen.getByRole('button', { name: 'Send request' }).closest('form');
+    if (form === null) throw new Error('Form not found');
+    // Enter in a field submits the form even when the button is disabled, so the guard decides.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    const actual = create.mock.calls.length;
+    const expected = 1;
 
     expect(actual).toEqual(expected);
   });

@@ -5,7 +5,8 @@ import { getFunctionName } from 'convex/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
-import { RequestAction, type RequestActionName } from './request-action';
+import type { RequestActionName } from './actions';
+import { RequestAction } from './request-action';
 
 const run = vi.hoisted(() => vi.fn<(args: unknown) => Promise<unknown>>());
 const used = vi.hoisted(() => vi.fn<(mutation: unknown) => void>());

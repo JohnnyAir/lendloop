@@ -6,15 +6,14 @@ import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
 import { toErrorMessage } from '@/lib/app-error';
+import type { RequestActionName } from './actions';
 
 const ACTIONS = {
   approve: { mutation: api.requests.approve, label: 'Approve', busy: 'Approving…' },
   decline: { mutation: api.requests.decline, label: 'Decline', busy: 'Declining…' },
   cancel: { mutation: api.requests.cancel, label: 'Cancel request', busy: 'Cancelling…' },
   markReturned: { mutation: api.requests.markReturned, label: 'Mark returned', busy: 'Saving…' },
-} as const;
-
-export type RequestActionName = keyof typeof ACTIONS;
+} as const satisfies Record<RequestActionName, unknown>;
 
 type Run =
   | Readonly<{ status: 'idle' }>

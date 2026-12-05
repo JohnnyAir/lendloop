@@ -45,7 +45,8 @@ const TEXT_MESSAGES: Readonly<
   control_characters: () => 'Remove line breaks and special characters.',
 };
 
-const textMessage = (check: TextCheck, field: Readonly<{ label: string; max: number }>) =>
+/** The message for a failed `checkText`, or undefined when it passed. */
+export const textMessage = (check: TextCheck, field: Readonly<{ label: string; max: number }>) =>
   check.ok ? undefined : TEXT_MESSAGES[check.reason](field);
 
 /**

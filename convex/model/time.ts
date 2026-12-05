@@ -54,6 +54,16 @@ export const addDays = (date: IsoDate, days: number): IsoDate =>
 export const countLoanDays = ({ startDate, endDate }: DateRange): number =>
   Math.round((toUtcMs(endDate) - toUtcMs(startDate)) / DAY_MS) + 1;
 
+/** Both dates of a range, or null when either is not a valid `YYYY-MM-DD` date. */
+export const parseDateRange = ({
+  startDate,
+  endDate,
+}: Readonly<{ startDate: string; endDate: string }>): DateRange | null => {
+  const start = parseIsoDate(startDate);
+  const end = parseIsoDate(endDate);
+  return start === null || end === null ? null : { startDate: start, endDate: end };
+};
+
 /** True when two inclusive date ranges share at least one day. */
 export const doRangesOverlap = (a: DateRange, b: DateRange): boolean =>
   a.startDate <= b.endDate && b.startDate <= a.endDate;

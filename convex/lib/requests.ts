@@ -2,6 +2,7 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
 import {
+  blockedRange,
   doesLoanBlock,
   notificationKey,
   transition,
@@ -9,17 +10,21 @@ import {
   type RequestChange,
   type RequestEvent,
 } from '../model/requests.ts';
-import { parseIsoDate, type DateRange, type IsoDate } from '../model/time.ts';
+import {
+  BOOKING_HORIZON_DAYS,
+  parseDateRange,
+  type DateRange,
+  type IsoDate,
+} from '../model/time.ts';
 
 /**
  * A stored request's dates. Dates are validated on write, so a row that fails here is corrupt
  * and must fail loudly rather than look free.
  */
-export const toStoredRange = ({ startDate, endDate }: Doc<'borrowRequests'>): DateRange => {
-  const start = parseIsoDate(startDate);
-  const end = parseIsoDate(endDate);
-  if (start === null || end === null) throw new Error('Stored request has an invalid date');
-  return { startDate: start, endDate: end };
+export const toStoredRange = (request: Doc<'borrowRequests'>): DateRange => {
+  const range = parseDateRange(request);
+  if (range === null) throw new Error('Stored request has an invalid date');
+  return range;
 };
 
 /**
@@ -39,6 +44,47 @@ export const isRangeBooked = async (
     .order('desc')
     .first();
   return loan !== null && doesLoanBlock({ loan: toStoredRange(loan), range, asOf });
+};
+
+/**
+ * The days a tool is booked from `asOf` on, oldest first, as `isRangeBooked` sees them. Loans
+ * already started merge into one range from the earliest start to the day the tool is due
+ * back (or `asOf` while it is overdue): approved loans never overlap, so the latest-started
+ * one ends last. Loans starting after `asOf` are listed as they are; they start within the
+ * booking horizon of the day they were approved, so for today's `asOf` there are at most
+ * BOOKING_HORIZON_DAYS of them, and the read is capped there whatever `asOf` a caller sends.
+ */
+export const listBookedRanges = async (
+  ctx: QueryCtx,
+  { toolId, asOf }: Readonly<{ toolId: Id<'tools'>; asOf: IsoDate }>,
+): Promise<readonly DateRange[]> => {
+  const startedBy = () =>
+    ctx.db
+      .query('borrowRequests')
+      .withIndex('by_tool_status', (q) =>
+        q.eq('toolId', toolId).eq('state.status', 'approved').lte('startDate', asOf),
+      );
+  const earliest = await startedBy().first();
+  const latestStarted = await startedBy().order('desc').first();
+  const upcoming = await ctx.db
+    .query('borrowRequests')
+    .withIndex('by_tool_status', (q) =>
+      q.eq('toolId', toolId).eq('state.status', 'approved').gt('startDate', asOf),
+    )
+    .take(BOOKING_HORIZON_DAYS);
+  const started =
+    earliest === null || latestStarted === null
+      ? []
+      : [
+          blockedRange({
+            range: {
+              startDate: toStoredRange(earliest).startDate,
+              endDate: toStoredRange(latestStarted).endDate,
+            },
+            asOf,
+          }),
+        ];
+  return [...started, ...upcoming.map(toStoredRange)];
 };
 
 /** The most pending requests one tool can have, which bounds the work an approval does. */

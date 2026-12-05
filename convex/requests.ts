@@ -15,11 +15,12 @@ import {
   declineOverlapping,
   enqueueEvent,
   isRangeBooked,
+  listBookedRanges,
   requirePendingCapacity,
   toStoredRange,
 } from './lib/requests.ts';
 import { appError } from './model/errors.ts';
-import { blockedRange, canTransition, type Party, type RequestChange } from './model/requests.ts';
+import { canTransition, type Party, type RequestChange } from './model/requests.ts';
 import { parseLoanRange, toLocalDate } from './model/time.ts';
 import { parseRequestNote } from './model/validators.ts';
 
@@ -199,48 +200,18 @@ export const listIncoming = userQuery({
   },
 });
 
-const dateRangeValidator = v.object({ startDate: v.string(), endDate: v.string() });
-
 /**
  * Signed in: the days a listed tool is booked from `asOf` on, so a borrower can pick free
- * dates. Dates only, never who borrows. Loans in progress are merged into one range from the
- * earliest started loan's start to the day the tool is due back, or `asOf` while it is overdue.
- * Approved loans never overlap and start within the booking horizon, so every read is bounded.
+ * dates. Dates only, never who borrows.
  */
 export const bookedRanges = userQuery({
   args: { toolId: v.id('tools'), asOf: v.string() },
-  returns: v.array(dateRangeValidator),
+  returns: v.array(v.object({ startDate: v.string(), endDate: v.string() })),
   handler: async (ctx, args) => {
     const asOf = requireIsoDate(args.asOf);
     const tool = await ctx.db.get('tools', args.toolId);
     if (tool?.listing.status !== 'listed') throw appError('NOT_FOUND');
-    const approved = () =>
-      ctx.db
-        .query('borrowRequests')
-        .withIndex('by_tool_status', (q) =>
-          q.eq('toolId', tool._id).eq('state.status', 'approved').lte('startDate', asOf),
-        );
-    const earliestStarted = await approved().first();
-    const latestStarted = await approved().order('desc').first();
-    const upcoming = await ctx.db
-      .query('borrowRequests')
-      .withIndex('by_tool_status', (q) =>
-        q.eq('toolId', tool._id).eq('state.status', 'approved').gt('startDate', asOf),
-      )
-      .collect();
-    const started =
-      earliestStarted === null || latestStarted === null
-        ? []
-        : [
-            blockedRange({
-              range: {
-                startDate: toStoredRange(earliestStarted).startDate,
-                endDate: toStoredRange(latestStarted).endDate,
-              },
-              asOf,
-            }),
-          ];
-    return [...started, ...upcoming.map(toStoredRange)];
+    return [...(await listBookedRanges(ctx, { toolId: tool._id, asOf }))];
   },
 });
 

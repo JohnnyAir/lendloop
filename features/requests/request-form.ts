@@ -1,4 +1,5 @@
 import { checkText } from '@/convex/model/text';
+import { textMessage } from '@/features/tools/tool-form';
 import {
   BOOKING_HORIZON_DAYS,
   doRangesOverlap,
@@ -32,13 +33,12 @@ const RANGE_MESSAGES: Readonly<Record<RangeReason, string>> = {
   too_long: `Loans can last up to ${String(LOAN_MAX_DAYS)} days.`,
 };
 
+/** The note is optional, so only a long or malformed note is an error. */
 const noteError = (note: string): string | undefined => {
-  if (parseRequestNote(note).ok) return undefined;
   const checked = checkText(note, { max: REQUEST_NOTE_MAX });
-  if (checked.ok || checked.reason === 'empty') return undefined;
-  return checked.reason === 'too_long'
-    ? `Use at most ${String(REQUEST_NOTE_MAX)} characters.`
-    : 'Remove line breaks and special characters.';
+  return !checked.ok && checked.reason === 'empty'
+    ? undefined
+    : textMessage(checked, { label: 'note', max: REQUEST_NOTE_MAX });
 };
 
 export const BOOKED_MESSAGE = 'Those dates overlap a booking. Please choose other dates.';
