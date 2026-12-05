@@ -74,6 +74,11 @@ const send = async (
   return { status: response.status, body: (await response.json()) as unknown };
 };
 
+type OverduePage = Readonly<{
+  loans: readonly Readonly<{ requestId: string }>[];
+  nextCursor: string | null;
+}>;
+
 type Seeded = Readonly<{
   t: Test;
   toolId: Id<'tools'>;
@@ -636,14 +641,9 @@ describe('POST /n8n/overdue-loans', () => {
       ),
     );
 
-    const first = (await send(seeded.t, OVERDUE, { cursor: null })).body as Readonly<{
-      loans: readonly Readonly<{ requestId: string; dueDate: string }>[];
-      nextCursor: string | null;
-    }>;
-    const second = (await send(seeded.t, OVERDUE, { cursor: first.nextCursor })).body as Readonly<{
-      loans: readonly Readonly<{ requestId: string; dueDate: string }>[];
-      nextCursor: string | null;
-    }>;
+    const first = (await send(seeded.t, OVERDUE, { cursor: null })).body as OverduePage;
+    const second = (await send(seeded.t, OVERDUE, { cursor: first.nextCursor }))
+      .body as OverduePage;
     const listed = [...first.loans, ...second.loans];
     const actual = {
       sizes: [first.loans.length, second.loans.length],
@@ -677,14 +677,9 @@ describe('POST /n8n/overdue-loans with reminders already sent', () => {
       );
     });
 
-    const first = (await send(seeded.t, OVERDUE, { cursor: null })).body as Readonly<{
-      loans: readonly Readonly<{ requestId: string }>[];
-      nextCursor: string | null;
-    }>;
-    const second = (await send(seeded.t, OVERDUE, { cursor: first.nextCursor })).body as Readonly<{
-      loans: readonly Readonly<{ requestId: string }>[];
-      nextCursor: string | null;
-    }>;
+    const first = (await send(seeded.t, OVERDUE, { cursor: null })).body as OverduePage;
+    const second = (await send(seeded.t, OVERDUE, { cursor: first.nextCursor }))
+      .body as OverduePage;
     const actual = {
       first: first.loans.length,
       hasCursor: first.nextCursor !== null,

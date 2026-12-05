@@ -205,8 +205,9 @@ signed JSON body, at `https://<deployment>.convex.site` (locally
   use them up.
   Forged traffic itself is not rate limited: it is rejected after one bounded
   read and one HMAC, and anything beyond that is left to the platform's limits.
-- Any other failure inside an endpoint answers a generic `500` and is logged
-  in Convex, so the n8n error workflow sees a failed run.
+- Any other failure inside an endpoint, such as a cursor Convex does not
+  recognise, answers a generic `500` and is logged in Convex by error name, so
+  the n8n error workflow sees a failed run.
 - Use two different random values for `CONVEX_WEBHOOK_SECRET` and
   `N8N_WEBHOOK_SECRET`, so a leak of one does not expose the other direction.
 - A reminder's key is derived on the server as

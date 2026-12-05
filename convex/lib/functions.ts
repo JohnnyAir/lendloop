@@ -58,19 +58,18 @@ export const signedHttpAction = <T>({
   handle: (ctx: HttpCtx, input: T) => Promise<Response>;
 }>) =>
   httpAction(async (ctx, request) => {
-    const signed = await readSignedBody(request, Date.now());
-    if (!signed.ok) return signed.response;
-    if (!(await allow(ctx))) return errorResponse(429);
-    const input = parse(signed.body);
-    if (input === null) return errorResponse(400);
     try {
-      return await handle(ctx, input);
+      const signed = await readSignedBody(request, Date.now());
+      if (!signed.ok) return signed.response;
+      if (!(await allow(ctx))) return errorResponse(429);
+      const input = parse(signed.body);
+      return input === null ? errorResponse(400) : await handle(ctx, input);
     } catch (error) {
-      // n8n gets the same generic answer as every other failure; the cause is logged here. Our
-      // errors carry fixed text, never a body or personal data.
+      // n8n gets the same generic answer as every other failure. Only the error's name is
+      // logged: a validation message from Convex can repeat the values it rejected.
       console.error('n8n endpoint failed', {
         path: new URL(request.url).pathname,
-        error: String(error),
+        error: error instanceof Error ? error.name : 'unknown',
       });
       return errorResponse(500);
     }
