@@ -1,0 +1,113 @@
+/**
+ * Security headers for every response. Pure builders: `proxy.ts` supplies the per-request
+ * nonce, and `next.config.ts` applies the static set.
+ */
+
+export type HeaderEntry = Readonly<{ key: string; value: string }>;
+
+export type CspInput = Readonly<{
+  nonce: string;
+  isDevelopment: boolean;
+  /** `NEXT_PUBLIC_CONVEX_URL`; when missing or invalid, Convex connections are not allowed. */
+  convexUrl: string | undefined;
+  /** `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`; the Clerk Frontend API origin is derived from it. */
+  clerkPublishableKey: string | undefined;
+}>;
+
+const CLOUDFLARE_CHALLENGES = 'https://challenges.cloudflare.com';
+const CLERK_IMAGES = 'https://img.clerk.com';
+const PUBLISHABLE_KEY_PATTERN = /^pk_(test|live)_([A-Za-z0-9+/=_-]+)$/;
+const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+/** The origin of an http(s) URL, or null when the value is missing or not an http(s) URL. */
+export const toHttpOrigin = (value: string | undefined): string | null => {
+  if (value === undefined || !URL.canParse(value)) return null;
+  const { protocol, origin } = new URL(value);
+  return protocol === 'https:' || protocol === 'http:' ? origin : null;
+};
+
+/** The WebSocket origin that pairs with an http(s) origin (`https:` → `wss:`). */
+export const toWebSocketOrigin = (httpOrigin: string): string => httpOrigin.replace(/^http/, 'ws');
+
+/**
+ * The Clerk Frontend API origin encoded in a publishable key
+ * (`pk_<env>_` + base64 of `<host>$`), or null when the key is malformed.
+ */
+export const clerkFrontendApiOrigin = (publishableKey: string | undefined): string | null => {
+  const encoded = PUBLISHABLE_KEY_PATTERN.exec(publishableKey ?? '')?.[2];
+  if (encoded === undefined) return null;
+  const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+  const host = decoded.endsWith('$') ? decoded.slice(0, -1) : '';
+  return HOSTNAME_PATTERN.test(host) ? `https://${host}` : null;
+};
+
+const presentSources = (...sources: readonly (string | null | false)[]): readonly string[] =>
+  sources.filter((source): source is string => typeof source === 'string');
+
+/**
+ * A nonce-based Content Security Policy that allows only this origin, Clerk and Convex.
+ * Inline styles are allowed because Clerk and Radix set style attributes at runtime;
+ * scripts always need the nonce.
+ */
+export const buildContentSecurityPolicy = ({
+  nonce,
+  isDevelopment,
+  convexUrl,
+  clerkPublishableKey,
+}: CspInput): string => {
+  const convex = toHttpOrigin(convexUrl);
+  const clerk = clerkFrontendApiOrigin(clerkPublishableKey);
+  const directives: readonly (readonly [string, readonly string[]])[] = [
+    ['default-src', ["'self'"]],
+    [
+      'script-src',
+      presentSources(
+        "'self'",
+        `'nonce-${nonce}'`,
+        "'strict-dynamic'",
+        clerk,
+        CLOUDFLARE_CHALLENGES,
+        // React needs eval in development only, to rebuild server error stacks.
+        isDevelopment && "'unsafe-eval'",
+      ),
+    ],
+    ['style-src', ["'self'", "'unsafe-inline'"]],
+    ['img-src', ["'self'", 'blob:', 'data:', CLERK_IMAGES]],
+    ['font-src', ["'self'"]],
+    [
+      'connect-src',
+      presentSources("'self'", convex, convex !== null && toWebSocketOrigin(convex), clerk),
+    ],
+    ['frame-src', [CLOUDFLARE_CHALLENGES]],
+    ['worker-src', ["'self'", 'blob:']],
+    ['object-src', ["'none'"]],
+    ['base-uri', ["'self'"]],
+    ['form-action', ["'self'"]],
+    ['frame-ancestors', ["'none'"]],
+    ...(isDevelopment ? [] : [['upgrade-insecure-requests', []] as const]),
+  ];
+  return directives
+    .map(([name, sources]) => [name, ...sources].join(' '))
+    .join('; ')
+    .concat(';');
+};
+
+/** A fresh, unguessable nonce for one response. */
+export const createNonce = (): string =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
+
+/** Headers that do not change per request. HSTS is sent only in production. */
+export const staticSecurityHeaders = ({
+  isProduction,
+}: Readonly<{ isProduction: boolean }>): readonly HeaderEntry[] => [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  {
+    key: 'Permissions-Policy',
+    value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
+  },
+  ...(isProduction
+    ? [{ key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' }]
+    : []),
+];

@@ -1,5 +1,6 @@
 // @ts-check
 import js from '@eslint/js';
+import nextCoreWebVitals from 'eslint-config-next/core-web-vitals';
 import functional from 'eslint-plugin-functional';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -14,6 +15,14 @@ const RESTRICTED_SYNTAX = [
     message: 'Avoid IIFEs. Use a named function or module scope.',
   },
 ];
+
+// eslint-config-next registers jsx-a11y but enables only a few of its rules. Turning on the
+// full recommended set through the same plugin instance avoids registering it twice.
+const jsxA11yPlugin = nextCoreWebVitals.find(({ plugins }) => plugins?.['jsx-a11y'])?.plugins?.[
+  'jsx-a11y'
+];
+if (jsxA11yPlugin === undefined) throw new Error('eslint-config-next no longer provides jsx-a11y');
+const JSX_A11Y_RECOMMENDED = jsxA11yPlugin.configs.recommended.rules;
 
 const NO_DEFAULT_EXPORT = {
   selector: 'ExportDefaultDeclaration',
@@ -40,6 +49,7 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
+  ...nextCoreWebVitals,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
   {
@@ -89,11 +99,16 @@ export default tseslint.config(
     },
   },
   {
+    files: ['**/*.tsx'],
+    languageOptions: { globals: { ...globals.browser } },
+    rules: { ...JSX_A11Y_RECOMMENDED },
+  },
+  {
     // Files that a framework or tool imports by convention must default-export.
     files: [
       '*.config.{js,mjs,cjs,ts,mts}',
       'app/**/{page,layout,loading,error,not-found,template,default,route,global-error}.{ts,tsx}',
-      'middleware.ts',
+      'proxy.ts',
     ],
     rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX] },
   },
