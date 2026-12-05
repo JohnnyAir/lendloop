@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { STATIC_IMAGE_EXTENSIONS } from './lib/security-headers.ts';
-import { config, isProtectedPath, withContentSecurityPolicy } from './proxy.ts';
+import { config, handleRequest, isProtectedPath, withContentSecurityPolicy } from './proxy.ts';
 
 const NONCE_PATTERN = /'nonce-([A-Za-z0-9+/=]+)'/;
 
@@ -60,5 +60,38 @@ describe('isProtectedPath', () => {
     const actual = isProtectedPath(path);
 
     expect(actual).toEqual(expected);
+  });
+});
+
+describe('handleRequest', () => {
+  test.each([
+    ['/app', 1],
+    ['/app/tools', 1],
+    ['/', 0],
+    ['/sign-in', 0],
+  ])('given %s, should call auth.protect %s time(s) and set the CSP', async (path, calls) => {
+    const protect = vi.fn(() => Promise.resolve());
+    const auth = { protect } as unknown as Parameters<typeof handleRequest>[0];
+
+    const response = await handleRequest(auth, new NextRequest(`https://lendloop.example${path}`));
+
+    const actual = {
+      calls: protect.mock.calls.length,
+      hasPolicy: response.headers.has('content-security-policy'),
+    };
+    const expected = { calls, hasPolicy: true };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a protected path and a signed-out visitor, should not set the CSP response', async () => {
+    const redirect = new Error('NEXT_REDIRECT');
+    const auth = {
+      protect: () => Promise.reject(redirect),
+    } as unknown as Parameters<typeof handleRequest>[0];
+
+    const actual = handleRequest(auth, new NextRequest('https://lendloop.example/app'));
+
+    await expect(actual).rejects.toBe(redirect);
   });
 });

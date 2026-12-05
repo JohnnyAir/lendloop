@@ -1,20 +1,11 @@
 // @vitest-environment edge-runtime
 import { describe, expect, test } from 'vitest';
 import { api, internal } from '../_generated/api';
-import { createIdentity, createTest } from '../test.setup.ts';
+import { setRole } from '../admin.ts';
+import { createIdentity, createTest, outcomeOf } from '../test.setup.ts';
 import { requireAdmin } from './auth.ts';
 
 const ADMIN = createIdentity({ subject: 'user_admin', email: 'admin@example.com' });
-
-const outcomeOf = async (promise: Promise<unknown>): Promise<string> => {
-  try {
-    await promise;
-    return 'allowed';
-  } catch (error) {
-    const data = (error as { data?: { code?: unknown } }).data;
-    return typeof data?.code === 'string' ? data.code : 'not an app error';
-  }
-};
 
 describe('requireAdmin', () => {
   test('given an admin who is demoted, should deny the very next call', async () => {
@@ -43,20 +34,43 @@ describe('requireAdmin', () => {
 });
 
 describe('admin.setRole', () => {
-  test('should not be reachable through the public api', () => {
-    const actual = Object.keys(api).includes('admin');
-    const expected = false;
+  test('should be registered as internal, so no client can call it', () => {
+    const { isInternal, isPublic } = setRole as { isInternal?: boolean; isPublic?: boolean };
+
+    const actual = { isInternal, isPublic };
+    const expected = { isInternal: true, isPublic: undefined };
 
     expect(actual).toEqual(expected);
   });
 
-  test('given an unknown email, should reject with NOT_FOUND', async () => {
+  test.each([
+    ['an unknown email', 'nobody@example.com', 'NOT_FOUND'],
+    ['a malformed email', 'not-an-email', 'INVALID_INPUT'],
+  ])('given %s, should reject with %s', async (_label, email, expected) => {
     const t = createTest();
 
-    const actual = await outcomeOf(
-      t.mutation(internal.admin.setRole, { email: 'nobody@example.com', role: 'admin' }),
+    const actual = await outcomeOf(t.mutation(internal.admin.setRole, { email, role: 'admin' }));
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given two accounts with the same email, should refuse with CONFLICT and change neither', async () => {
+    const t = createTest();
+    await t
+      .withIdentity(createIdentity({ subject: 'user_old' }))
+      .mutation(api.users.ensureCurrent, {});
+    await t
+      .withIdentity(createIdentity({ subject: 'user_new' }))
+      .mutation(api.users.ensureCurrent, {});
+    const outcome = await outcomeOf(
+      t.mutation(internal.admin.setRole, { email: 'alice@example.com', role: 'admin' }),
     );
-    const expected = 'NOT_FOUND';
+    const roles = await t.run(async (ctx) =>
+      (await ctx.db.query('users').collect()).map(({ role }) => role),
+    );
+
+    const actual = { outcome, roles };
+    const expected = { outcome: 'CONFLICT', roles: ['user', 'user'] };
 
     expect(actual).toEqual(expected);
   });

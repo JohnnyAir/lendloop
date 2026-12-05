@@ -1,21 +1,9 @@
 // @vitest-environment edge-runtime
 import { describe, expect, test } from 'vitest';
 import { api, internal } from './_generated/api';
-import { createIdentity, createTest } from './test.setup.ts';
+import { createIdentity, createTest, outcomeOf } from './test.setup.ts';
 
 const ALICE = createIdentity();
-
-const errorCodeOf = async (promise: Promise<unknown>): Promise<string> => {
-  try {
-    await promise;
-    return 'no error';
-  } catch (error) {
-    const data: unknown = (error as { data?: unknown }).data;
-    return typeof data === 'object' && data !== null && 'code' in data
-      ? String(data.code)
-      : 'not an app error';
-  }
-};
 
 const readUsers = (t: ReturnType<typeof createTest>) =>
   t.run((ctx) => ctx.db.query('users').collect());
@@ -92,9 +80,7 @@ describe('users.ensureCurrent', () => {
     'given %s, should reject with EMAIL_UNVERIFIED and store nothing',
     async (_label, identity) => {
       const t = createTest();
-      const code = await errorCodeOf(
-        t.withIdentity(identity).mutation(api.users.ensureCurrent, {}),
-      );
+      const code = await outcomeOf(t.withIdentity(identity).mutation(api.users.ensureCurrent, {}));
 
       const actual = { code, rows: (await readUsers(t)).length };
       const expected = { code: 'EMAIL_UNVERIFIED', rows: 0 };
@@ -106,7 +92,7 @@ describe('users.ensureCurrent', () => {
   test('given a signed-out caller, should reject with UNAUTHENTICATED', async () => {
     const t = createTest();
 
-    const actual = await errorCodeOf(t.mutation(api.users.ensureCurrent, {}));
+    const actual = await outcomeOf(t.mutation(api.users.ensureCurrent, {}));
     const expected = 'UNAUTHENTICATED';
 
     expect(actual).toEqual(expected);
@@ -150,7 +136,7 @@ describe('users.getCurrent', () => {
     const t = createTest();
     const caller = identity === undefined ? t : t.withIdentity(identity);
 
-    const actual = await errorCodeOf(caller.query(api.users.getCurrent, {}));
+    const actual = await outcomeOf(caller.query(api.users.getCurrent, {}));
     const expected = 'UNAUTHENTICATED';
 
     expect(actual).toEqual(expected);

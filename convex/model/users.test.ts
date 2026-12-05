@@ -1,5 +1,5 @@
-import { ConvexError } from 'convex/values';
 import { describe, expect, test } from 'vitest';
+import { toErrorCode } from './errors.ts';
 import { EMAIL_MAX, FIRST_NAME_MAX, parseEmail, parseFirstName, toProfile } from './users.ts';
 
 const errorCodeOf = (run: () => unknown): string => {
@@ -7,7 +7,7 @@ const errorCodeOf = (run: () => unknown): string => {
     run();
     return 'no error';
   } catch (error) {
-    return error instanceof ConvexError ? (error.data as { code: string }).code : 'other';
+    return toErrorCode(error);
   }
 };
 

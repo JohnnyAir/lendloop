@@ -126,8 +126,14 @@ export default tseslint.config(
             {
               group: ['**/_generated/server'],
               importNames: ['query', 'mutation', 'action'],
-              message:
-                'Use publicQuery, userQuery, userMutation, adminQuery or adminMutation from convex/lib/functions.ts.',
+              message: 'Use a builder from convex/lib/functions.ts.',
+            },
+          ],
+          paths: [
+            {
+              name: 'convex/server',
+              importNames: ['queryGeneric', 'mutationGeneric', 'actionGeneric'],
+              message: 'Use a builder from convex/lib/functions.ts.',
             },
           ],
         },

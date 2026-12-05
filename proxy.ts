@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { clerkMiddleware } from '@clerk/nextjs/server';
+import { clerkMiddleware, type ClerkMiddlewareAuth } from '@clerk/nextjs/server';
 import { buildContentSecurityPolicy, createNonce, toEnvironment } from '@/lib/security-headers';
 
 const CSP_HEADER = 'Content-Security-Policy';
@@ -29,13 +29,18 @@ export const withContentSecurityPolicy = (request: NextRequest): NextResponse =>
 };
 
 /** Redirects signed-out visitors away from signed-in routes, then sets the CSP. */
-export const proxy = clerkMiddleware(
-  async (auth, request) => {
-    if (isProtectedPath(request.nextUrl.pathname)) await auth.protect();
-    return withContentSecurityPolicy(request);
-  },
-  { signInUrl: '/sign-in', signUpUrl: '/sign-up' },
-);
+export const handleRequest = async (
+  auth: Pick<ClerkMiddlewareAuth, 'protect'>,
+  request: NextRequest,
+): Promise<NextResponse> => {
+  if (isProtectedPath(request.nextUrl.pathname)) await auth.protect();
+  return withContentSecurityPolicy(request);
+};
+
+export const proxy = clerkMiddleware(handleRequest, {
+  signInUrl: '/sign-in',
+  signUpUrl: '/sign-up',
+});
 
 export const config = {
   // Every page, prefetches included. Static images get the fallback policy from next.config.ts.

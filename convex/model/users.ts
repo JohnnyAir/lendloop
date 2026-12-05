@@ -1,8 +1,5 @@
 import { appError } from './errors.ts';
 
-export const ROLES = ['user', 'admin'] as const;
-export type Role = (typeof ROLES)[number];
-
 /** Longest first name stored; longer names from the identity provider are not used. */
 export const FIRST_NAME_MAX = 50;
 /** Longest email address allowed by RFC 5321. */

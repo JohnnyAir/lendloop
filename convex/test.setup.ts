@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
+import { toErrorCode, type ErrorCode } from './model/errors.ts';
 import schema from './schema.ts';
 
 // Every module under convex/, loaded lazily; convex-test resolves functions from these paths.
@@ -8,7 +9,17 @@ export const modules = import.meta.glob('./**/*.*s');
 /** A fresh in-memory Convex backend for one test. */
 export const createTest = () => convexTest(schema, modules);
 
-export type TestConvex = ReturnType<typeof createTest>;
+/** `allowed` when the call succeeds, otherwise its error code (`UNKNOWN` if not an app error). */
+export const outcomeOf = async (
+  call: Promise<unknown>,
+): Promise<'allowed' | ErrorCode | 'UNKNOWN'> => {
+  try {
+    await call;
+    return 'allowed';
+  } catch (error) {
+    return toErrorCode(error);
+  }
+};
 
 type IdentityOverrides = Readonly<{
   subject?: string;

@@ -32,8 +32,9 @@ export const ensureCurrent = identityMutation({
 export const getCurrent = userQuery({
   args: {},
   returns: v.object({ firstName: v.string(), role: roleValidator, isTrustedLender: v.boolean() }),
-  handler: (ctx) => {
-    const { firstName, role, trustedLender } = ctx.user;
-    return Promise.resolve({ firstName, role, isTrustedLender: trustedLender !== undefined });
-  },
+  handler: ({ user: { firstName, role, trustedLender } }) => ({
+    firstName,
+    role,
+    isTrustedLender: trustedLender !== undefined,
+  }),
 });

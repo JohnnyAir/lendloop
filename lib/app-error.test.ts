@@ -1,6 +1,7 @@
 import { ConvexError } from 'convex/values';
 import { describe, expect, test } from 'vitest';
-import { toErrorCode, toErrorMessage } from './app-error.ts';
+import { toErrorCode } from '@/convex/model/errors';
+import { toErrorMessage } from './app-error.ts';
 
 describe('toErrorCode', () => {
   test.each([
