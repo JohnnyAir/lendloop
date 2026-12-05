@@ -1,0 +1,125 @@
+# LendLoop local stack: self-hosted Convex, n8n and Mailpit. Next.js runs on the host
+# (`npm run dev`), and Clerk is hosted.
+#
+# Every port binds to 127.0.0.1 only. Data lives in named volumes. Secrets come from
+# .env.local (`npm run dev:stack` passes it as the env file) or from a file outside the
+# repository, never from a tracked file. Images are pinned by digest; bump tag and digest
+# together.
+
+name: lendloop
+
+services:
+  convex-backend:
+    image: ghcr.io/convex/convex-backend:latest@sha256:2b4141b902e6557e4f238f0dd40d2cd5ab77f5094995d4d0339570a186549bf4
+    stop_grace_period: 10s
+    stop_signal: SIGINT
+    ports:
+      - '127.0.0.1:3210:3210' # client API
+      - '127.0.0.1:3211:3211' # HTTP actions
+    volumes:
+      - convex-data:/convex/data
+    environment:
+      INSTANCE_NAME: lendloop-local
+      INSTANCE_SECRET: ${INSTANCE_SECRET:?Set INSTANCE_SECRET in .env.local}
+      CONVEX_CLOUD_ORIGIN: http://127.0.0.1:3210
+      CONVEX_SITE_ORIGIN: http://127.0.0.1:3211
+      DISABLE_BEACON: 'true'
+      DISABLE_METRICS_ENDPOINT: 'true'
+      REDACT_LOGS_TO_CLIENT: 'true'
+      DOCUMENT_RETENTION_DELAY: '172800'
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:3210/version']
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 10
+
+  convex-dashboard:
+    image: ghcr.io/convex/convex-dashboard:latest@sha256:50be3198ade5c010e4981e3c247645a79d01cfc8b2b386a312ce692b389f80af
+    stop_grace_period: 10s
+    stop_signal: SIGINT
+    ports:
+      - '127.0.0.1:6791:6791'
+    environment:
+      # Sign in with the admin key; it is never baked into the dashboard.
+      NEXT_PUBLIC_DEPLOYMENT_URL: http://127.0.0.1:3210
+    depends_on:
+      convex-backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:6791').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
+
+  n8n:
+    image: n8nio/n8n:2.50.7@sha256:33bb79c41ffa1a0ed1bdb54a8b477ded52ff5c379ece151906c6b03defee93fd
+    ports:
+      - '127.0.0.1:5678:5678'
+    volumes:
+      - n8n-data:/home/node/.n8n
+    secrets:
+      - workflow_encryption_key
+    environment:
+      N8N_ENCRYPTION_KEY_FILE: /run/secrets/workflow_encryption_key
+      N8N_HOST: localhost
+      N8N_PORT: '5678'
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:5678/
+      # Plain http on localhost only; production runs behind TLS with secure cookies.
+      N8N_SECURE_COOKIE: 'false'
+      # Must match NEIGHBOURHOOD_TIME_ZONE in convex/model/time.ts.
+      GENERIC_TIMEZONE: Europe/London
+      TZ: Europe/London
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true'
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+      N8N_VERSION_NOTIFICATIONS_ENABLED: 'false'
+      N8N_TEMPLATES_ENABLED: 'false'
+      N8N_PERSONALIZATION_ENABLED: 'false'
+      # Keep no data for successful runs; keep failed runs for 7 days to debug them.
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: 'false'
+      EXECUTIONS_DATA_PRUNE: 'true'
+      EXECUTIONS_DATA_MAX_AGE: '168'
+    depends_on:
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:5678/healthz >/dev/null || exit 1']
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - '127.0.0.1:8025:8025' # web UI; SMTP (1025) is reachable only on the compose network
+    volumes:
+      - mailpit-data:/data
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: '500'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 6
+
+secrets:
+  workflow_encryption_key:
+    # An absolute path outside the repository (see README: local setup).
+    file: ${N8N_ENCRYPTION_KEY_FILE:?Set N8N_ENCRYPTION_KEY_FILE in .env.local}
+
+volumes:
+  convex-data:
+  n8n-data:
+  mailpit-data:

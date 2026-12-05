@@ -109,6 +109,7 @@ export default tseslint.config(
       '*.config.{js,mjs,cjs,ts,mts}',
       'app/**/{page,layout,loading,error,not-found,template,default,route,global-error}.{ts,tsx}',
       'proxy.ts',
+      'convex/{schema,auth.config,http,crons,convex.config}.ts',
     ],
     rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX] },
   },

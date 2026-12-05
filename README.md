@@ -8,17 +8,93 @@ A neighbourhood tool-lending board built with Next.js, Clerk, Convex and n8n.
 > architecture and the security and data-minimisation decisions will be
 > documented here as each part lands.
 
+## Local setup
+
+Everything except Next.js and Clerk runs in Docker: a self-hosted Convex
+backend and dashboard, n8n, and Mailpit, which catches all email. Every port
+binds to `127.0.0.1`.
+
+Prerequisites: Node 24 (`nvm use`), Docker with Compose v2, `openssl`, and a
+Clerk development instance.
+
+1. **Install.**
+
+   ```bash
+   nvm use
+   npm install
+   cp .env.example .env.local
+   ```
+
+2. **Create the local secrets.** The n8n encryption key lives in a file outside
+   the repository, so it can never be committed:
+
+   ```bash
+   mkdir -p ~/.config/lendloop
+   openssl rand -hex 32 > ~/.config/lendloop/n8n-encryption-key
+   chmod 600 ~/.config/lendloop/n8n-encryption-key
+   openssl rand -hex 32   # paste as INSTANCE_SECRET in .env.local
+   ```
+
+   Set `N8N_ENCRYPTION_KEY_FILE` in `.env.local` to the key file's absolute
+   path, for example `/Users/you/.config/lendloop/n8n-encryption-key`.
+
+3. **Start the stack.** `npm run dev:stack` waits until every service is
+   healthy.
+
+   ```bash
+   npm run dev:stack
+   npm run convex:admin-key   # paste as CONVEX_SELF_HOSTED_ADMIN_KEY in .env.local
+   ```
+
+4. **Fill in the rest of `.env.local`.** Set `NEXT_PUBLIC_CONVEX_URL` to
+   `http://127.0.0.1:3210`, and add the Clerk publishable and secret keys.
+
+5. **Run the app.** `npm run dev` starts Next.js on
+   <http://localhost:3000> and `convex dev`, which pushes the functions and
+   regenerates `convex/_generated`.
+
+| Service          | URL                     | Notes                                   |
+| ---------------- | ----------------------- | --------------------------------------- |
+| App              | <http://localhost:3000> | `npm run dev`                           |
+| Convex API       | <http://127.0.0.1:3210> | HTTP actions on `:3211`                 |
+| Convex dashboard | <http://127.0.0.1:6791> | Sign in with the admin key              |
+| n8n              | <http://127.0.0.1:5678> | Create the owner account on first visit |
+| Mailpit          | <http://127.0.0.1:8025> | Every email n8n sends lands here        |
+
+`npm run dev:stack:down` stops the stack and keeps its data volumes.
+
+### Alternative: Convex Cloud
+
+Skip `convex-backend` and `convex-dashboard`, run `npx convex dev` once to
+create a development deployment, and set `NEXT_PUBLIC_CONVEX_URL` to its
+`https://<deployment>.convex.cloud` URL. n8n then has to be reachable from
+Convex Cloud over HTTPS (n8n Cloud or a tunnel), because Convex Cloud cannot
+reach a container on your machine.
+
+### Environment variables
+
+| Name                                | Where                 | Secret      | Purpose                                         |
+| ----------------------------------- | --------------------- | ----------- | ----------------------------------------------- |
+| `NEXT_PUBLIC_CONVEX_URL`            | `.env.local`          | no          | Convex client URL                               |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | `.env.local`          | no          | Clerk frontend                                  |
+| `CLERK_SECRET_KEY`                  | `.env.local`          | yes         | Clerk server SDK                                |
+| `CONVEX_SELF_HOSTED_URL`            | `.env.local`          | no          | Convex CLI target, local stack only             |
+| `CONVEX_SELF_HOSTED_ADMIN_KEY`      | `.env.local`          | yes         | Convex CLI admin key, local stack only          |
+| `INSTANCE_SECRET`                   | `.env.local`          | yes         | Self-hosted Convex instance secret              |
+| `N8N_ENCRYPTION_KEY_FILE`           | `.env.local` (a path) | the file is | n8n credential encryption key                   |
+| `CLERK_JWT_ISSUER_DOMAIN`           | Convex env            | no          | Verifies Clerk tokens in Convex                 |
+| `N8N_REQUEST_WEBHOOK_URL`           | Convex env            | no          | n8n notification webhook (`https` if not local) |
+| `N8N_WEBHOOK_SECRET`                | Convex env, n8n       | yes         | Convex → n8n HMAC secret                        |
+| `CONVEX_WEBHOOK_SECRET`             | Convex env, n8n       | yes         | n8n → Convex HMAC secret                        |
+
+Convex reads its variables only in `convex/env.ts`. A missing or invalid value
+fails closed with an error that names the variable and never shows its value.
+Set them with `npx convex env set <NAME> <value>`.
+
 ## Development
 
-```bash
-nvm use        # Node 24 (see .nvmrc)
-npm install
-npm run dev    # http://localhost:3000
-```
-
 `npm run build` builds the production app, and `npm run quality:agent` runs
-every quality gate. Full local setup, including Convex, Clerk and n8n, is added
-as those parts land.
+every quality gate.
 
 ### Security headers
 

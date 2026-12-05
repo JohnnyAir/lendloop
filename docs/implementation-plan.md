@@ -514,12 +514,12 @@ workflow is built.
 
 `docker-compose.yml` runs everything except Next.js and Clerk, which is hosted.
 
-| Service            | Image (pinned by digest)              | Purpose                                                                           |
-| ------------------ | ------------------------------------- | --------------------------------------------------------------------------------- |
-| `convex-backend`   | `ghcr.io/get-convex/convex-backend`   | Self-hosted Convex, so Convex and n8n can reach each other on the compose network |
-| `convex-dashboard` | `ghcr.io/get-convex/convex-dashboard` | Inspect data and run `admin:setRole`                                              |
-| `n8n`              | `docker.n8n.io/n8nio/n8n`             | Workflows; a named volume for `/home/node/.n8n`                                   |
-| `mailpit`          | `axllent/mailpit`                     | Catches all email; web UI on `:8025`                                              |
+| Service            | Image (pinned by digest)          | Purpose                                                                           |
+| ------------------ | --------------------------------- | --------------------------------------------------------------------------------- |
+| `convex-backend`   | `ghcr.io/convex/convex-backend`   | Self-hosted Convex, so Convex and n8n can reach each other on the compose network |
+| `convex-dashboard` | `ghcr.io/convex/convex-dashboard` | Inspect data and run `admin:setRole`                                              |
+| `n8n`              | `n8nio/n8n`                       | Workflows; a named volume for `/home/node/.n8n`                                   |
+| `mailpit`          | `axllent/mailpit`                 | Catches all email; web UI on `:8025`                                              |
 
 - Every port binds to `127.0.0.1`. Data lives in named volumes. No secret is
   bind-mounted from the repository.
