@@ -25,7 +25,12 @@ describe('toPublicToolsState', () => {
     [
       'no tools in a cut-short scan',
       { status: 'success', data: { tools: [], truncated: true } },
-      { status: 'ready', tools: [], truncated: true },
+      { status: 'none-checked-free' },
+    ],
+    [
+      'some tools in a cut-short scan',
+      { status: 'success', data: { tools: [DRILL], truncated: true } },
+      { status: 'ready', tools: [DRILL], truncated: true },
     ],
     [
       'some tools',

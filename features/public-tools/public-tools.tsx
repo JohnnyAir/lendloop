@@ -34,14 +34,21 @@ export const PublicTools = ({ state }: Readonly<{ state: PublicToolsState }>) =>
       );
     case 'empty':
       return <Notice>No tools are available right now. Check back soon.</Notice>;
+    case 'none-checked-free':
+      return (
+        <Notice>
+          We could only check some of the listed tools, and none of those are free today. Check back
+          soon.
+        </Notice>
+      );
     case 'ready':
       return (
         <div className="flex flex-col gap-4">
           {state.truncated && <Notice>Showing some of the tools available today.</Notice>}
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {state.tools.map((tool, index) => (
-              // Public tools carry no ids by design, and names can repeat.
-              <li key={`${String(index)}-${tool.name}`}>
+              // Public tools carry no ids by design, and names can repeat; the list never reorders.
+              <li key={index}>
                 <Card className="h-full">
                   <CardHeader className="gap-3">
                     <CardTitle className="text-base">{tool.name}</CardTitle>

@@ -17,17 +17,20 @@ const READY: PublicToolsState = {
 };
 
 describe('PublicTools', () => {
-  test('given available tools, should list each name with its category label', () => {
+  test('given available tools, should list each name with its category label and no notice', () => {
     render(<PublicTools state={READY} />);
 
-    const actual = screen.getAllByRole('listitem').map((item) => item.textContent);
-    const expected = ['Cordless drillPower tools', 'TentCamping'];
+    const actual = {
+      items: screen.getAllByRole('listitem').map((item) => item.textContent),
+      notice: screen.queryByText(/Showing some/) !== null,
+    };
+    const expected = { items: ['Cordless drillPower tools', 'TentCamping'], notice: false };
 
     expect(actual).toEqual(expected);
   });
 
-  test('given a cut-short scan, should say only some tools are shown', () => {
-    render(<PublicTools state={{ status: 'ready', tools: [], truncated: true }} />);
+  test('given tools from a cut-short scan, should say only some tools are shown', () => {
+    render(<PublicTools state={{ ...READY, truncated: true }} />);
 
     const actual = screen.queryByText('Showing some of the tools available today.') !== null;
     const expected = true;
@@ -35,16 +38,32 @@ describe('PublicTools', () => {
     expect(actual).toEqual(expected);
   });
 
-  test.each([
-    ['loading', { status: 'loading' }, 'status', 'Loading available tools'],
-    ['failed', { status: 'failed', message: 'Something went wrong.' }, 'alert', null],
-  ] as const)('given the %s state, should announce it', (_label, state, role, name) => {
-    render(<PublicTools state={state} />);
+  test('given a cut-short scan with nothing free, should say so without an empty list', () => {
+    render(<PublicTools state={{ status: 'none-checked-free' }} />);
 
-    const element = screen.getByRole(role);
+    const actual = {
+      notice: screen.queryByText(/none of those are free today/) !== null,
+      items: screen.queryAllByRole('listitem').length,
+    };
+    const expected = { notice: true, items: 0 };
 
-    const actual = { label: element.getAttribute('aria-label') };
-    const expected = { label: name };
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the loading state, should announce a labelled status', () => {
+    render(<PublicTools state={{ status: 'loading' }} />);
+
+    const actual = screen.queryByRole('status', { name: 'Loading available tools' }) !== null;
+    const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the failed state, should announce the heading and the message', () => {
+    render(<PublicTools state={{ status: 'failed', message: 'Something went wrong.' }} />);
+
+    const actual = screen.getByRole('alert').textContent;
+    const expected = "We couldn't load the tools right now.Something went wrong.";
 
     expect(actual).toEqual(expected);
   });
@@ -64,6 +83,7 @@ describe('PublicTools', () => {
     ['loading', { status: 'loading' }],
     ['failed', { status: 'failed', message: 'Something went wrong.' }],
     ['empty', { status: 'empty' }],
+    ['none-checked-free', { status: 'none-checked-free' }],
   ] as const)('given the %s state, should have no axe violations', async (_label, state) => {
     const { container } = render(<PublicTools state={state} />);
 
