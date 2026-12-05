@@ -1,4 +1,4 @@
-import { findSecretRules, hasHighEntropyLiteral, isHighEntropySecret } from './secrets.ts';
+import { findSecretRules, hasHighEntropyLiteral, hasSecretText } from './secrets.ts';
 
 type Json = string | number | boolean | null | readonly Json[] | JsonObject;
 
@@ -29,7 +29,6 @@ const ERROR_TRIGGER = 'n8n-nodes-base.errorTrigger';
 const HTTP_REQUEST = 'n8n-nodes-base.httpRequest';
 const CREDENTIAL_REFERENCE_KEYS = new Set(['id', 'name']);
 const CODE_KEYS = new Set(['jsCode', 'pythonCode', 'functionCode']);
-const MIN_TOKEN_LENGTH = 16;
 
 const isRecord = (value: Json): value is JsonObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -58,24 +57,21 @@ const labelNode = ({ name = '?' }: WorkflowNode): string => `node "${name}"`;
  * `{{ … }}` parts are evaluated: `=Bearer 9f8e…` still embeds a literal secret.
  */
 const toLiteralText = (value: string): string =>
-  value.startsWith('=')
-    ? value
-        .slice(1)
-        .replace(/\{\{[\s\S]*?\}\}/g, ' ')
-        .trim()
-    : value.trim();
-
-const hasSecretText = (text: string): boolean =>
-  findSecretRules(text).length > 0 ||
-  text.split(/\s+/).some((token) => token.length >= MIN_TOKEN_LENGTH && isHighEntropySecret(token));
+  value
+    .slice(1)
+    .replace(/\{\{[\s\S]*?\}\}/g, ' ')
+    .trim();
 
 /**
  * A sensitive field must come from a credential or expression. A plain literal is always
- * rejected; an expression is rejected when its fixed text carries a secret.
+ * rejected; an expression is rejected when its fixed text, or a quoted string inside its
+ * `{{ … }}` code (`={{ "Bearer 9f8e…" }}`), carries a secret.
  */
 const isHardcoded = (value: Json): boolean =>
   typeof value === 'string' &&
-  (value.startsWith('=') ? hasSecretText(toLiteralText(value)) : value.trim() !== '');
+  (value.startsWith('=')
+    ? hasSecretText(toLiteralText(value)) || hasHighEntropyLiteral(value)
+    : value.trim() !== '');
 
 /** `{ name: 'Authorization', value: 'Bearer …' }` pairs used by header and query parameters. */
 const isSensitivePair = (value: Json): boolean =>
@@ -161,12 +157,15 @@ const isOptional =
 
 const isOptionalRecord = isOptional(isRecord);
 const isOptionalString = isOptional((value) => typeof value === 'string');
+const isOptionalBoolean = isOptional((value) => typeof value === 'boolean');
 
 const isWorkflowNode = (value: Json): boolean =>
   isRecord(value) &&
   isOptionalString(value.name) &&
   isOptionalString(value.type) &&
   isOptionalString(value.onError) &&
+  isOptionalBoolean(value.retryOnFail) &&
+  isOptionalBoolean(value.continueOnFail) &&
   isOptionalRecord(value.credentials);
 
 /** Shape errors that would make the policy checks unreliable. */
@@ -176,7 +175,10 @@ const findShapeErrors = (workflow: JsonObject): readonly string[] => {
     ...(Array.isArray(nodes) && (nodes as readonly Json[]).every(isWorkflowNode)
       ? []
       : ['nodes must be an array of node objects']),
-    ...(isOptionalRecord(settings) ? [] : ['settings must be an object']),
+    ...(isOptionalRecord(settings) &&
+    (settings === undefined || isOptionalString((settings as JsonObject).errorWorkflow))
+      ? []
+      : ['settings must be an object with a string errorWorkflow']),
     ...(isOptionalRecord(pinData) ? [] : ['pinData must be an object']),
   ];
 };

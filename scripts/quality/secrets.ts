@@ -30,10 +30,12 @@ export const SECRET_RULES: readonly SecretRule[] = [
 const ASSIGNMENT =
   /\b[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ENCRYPTION_?KEY|SIGNING_?KEY|DEPLOY_?KEY|HMAC)[A-Za-z0-9_]*["'`]?\s*[:=]\s*["'`]?([A-Za-z0-9+/_=.-]{20,})/i;
 
-/** A long quoted literal anywhere on a line, for code where secrets hide in plain variables. */
-const QUOTED_LITERAL = /["'`]([A-Za-z0-9+/_=-]{32,})["'`]/g;
+/** The contents of quoted string literals in code. */
+const QUOTED_LITERAL = /"([^"\n]*)"|'([^'\n]*)'|`([^`]*)`/g;
 
 const MIN_ENTROPY_BITS = 3.5;
+/** Shortest random value treated as a credential when no keyword names it. */
+const MIN_SECRET_LENGTH = 16;
 
 /** Shannon entropy in bits per character. */
 const measureEntropy = (value: string): number => {
@@ -55,9 +57,22 @@ const matchesAssignment = (line: string): boolean => {
   return value !== undefined && isHighEntropySecret(value);
 };
 
-/** True when code contains a long, random-looking quoted literal (used for n8n Code nodes). */
+const isLongRandomValue = (value: string): boolean =>
+  value.length >= MIN_SECRET_LENGTH && isHighEntropySecret(value);
+
+/** True when code contains a random-looking quoted literal (n8n Code nodes and expressions). */
 export const hasHighEntropyLiteral = (code: string): boolean =>
-  Array.from(code.matchAll(QUOTED_LITERAL), ([, value = '']) => value).some(isHighEntropySecret);
+  Array.from(code.matchAll(QUOTED_LITERAL), ([, double, single, backtick]) =>
+    [double, single, backtick].join(''),
+  ).some((literal) => literal.split(/\s+/).some(isLongRandomValue));
+
+/** True when free text has a known secret shape or a random-looking word; URLs are not secrets. */
+export const hasSecretText = (text: string): boolean =>
+  findSecretRules(text).length > 0 ||
+  text
+    .split(/\s+/)
+    .filter((token) => !/^https?:\/\//.test(token))
+    .some(isLongRandomValue);
 
 /** Rule ids whose pattern matches one line. */
 export const findSecretRules = (line: string): readonly string[] => [

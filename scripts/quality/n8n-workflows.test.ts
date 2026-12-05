@@ -22,6 +22,18 @@ const createWorkflow = ({
   errorWorkflow = 'error-handler',
 } = {}) => ({ nodes, pinData, settings: { errorWorkflow } });
 
+const createHeaderWorkflow = (value: string) =>
+  createWorkflow({
+    nodes: [
+      createHttpNode({
+        parameters: { headerParameters: { parameters: [{ name: 'Authorization', value }] } },
+      }),
+    ],
+  });
+
+const HEADER_VIOLATION =
+  'node "Call Convex" parameters.headerParameters.parameters[0]: literal value for a sensitive header/field';
+
 describe('checkWorkflow', () => {
   test('given a clean workflow, should report nothing', () => {
     const actual = checkWorkflow(createWorkflow());
@@ -80,20 +92,43 @@ describe('checkWorkflow', () => {
   });
 
   test('given an expression with a literal secret outside the braces, should report it', () => {
+    const actual = checkWorkflow(createHeaderWorkflow(`=Bearer ${FAKE_RANDOM}`));
+    const expected = [HEADER_VIOLATION];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a quoted secret inside the braces, should report it', () => {
+    const actual = [`={{ "Bearer ${FAKE_RANDOM}" }}`, `={{ "Bearer " + '${FAKE_RANDOM}' }}`].map(
+      (value) => checkWorkflow(createHeaderWorkflow(value)),
+    );
+    const expected = [[HEADER_VIOLATION], [HEADER_VIOLATION]];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a URL expression in a sensitive field, should not mistake the URL for a secret', () => {
     const actual = checkWorkflow(
       createWorkflow({
         nodes: [
           createHttpNode({
-            parameters: {
-              headerParameters: {
-                parameters: [{ name: 'Authorization', value: `=Bearer ${FAKE_RANDOM}` }],
-              },
-            },
+            parameters: { tokenUrl: '=https://happy-otter-123.convex.site/token/{{ $json.id }}' },
           }),
         ],
       }),
-    ).length;
-    const expected = 1;
+    );
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a node with continueOnFail, should report it', () => {
+    const actual = checkWorkflow(
+      createWorkflow({ nodes: [{ ...createHttpNode(), continueOnFail: true }] }),
+    );
+    const expected = [
+      'node "Call Convex": failures must stop the workflow so the error workflow runs',
+    ];
 
     expect(actual).toEqual(expected);
   });
@@ -133,7 +168,7 @@ describe('checkWorkflow', () => {
           {
             name: 'Verify',
             type: 'n8n-nodes-base.code',
-            parameters: { jsCode: `const key = '${FAKE_RANDOM}${FAKE_RANDOM}';` },
+            parameters: { jsCode: `const key = '${FAKE_RANDOM}';` },
           },
         ],
       }),
@@ -215,6 +250,13 @@ describe('checkWorkflowText', () => {
 
   test('given credentials that are not an object, should report the shape', () => {
     const actual = checkWorkflowText('{ "nodes": [{ "name": "x", "credentials": "oops" }] }');
+    const expected = ['nodes must be an array of node objects'];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a string where a boolean flag belongs, should report the shape', () => {
+    const actual = checkWorkflowText('{ "nodes": [{ "name": "x", "continueOnFail": "true" }] }');
     const expected = ['nodes must be an array of node objects'];
 
     expect(actual).toEqual(expected);

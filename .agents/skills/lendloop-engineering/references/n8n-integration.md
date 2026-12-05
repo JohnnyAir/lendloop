@@ -11,7 +11,9 @@ idempotent and observable.
   replayed against another. Headers: `X-LendLoop-Timestamp` (unix seconds, a
   strict integer) and `X-LendLoop-Signature` (`v1=<hex digest>`). One secret per
   direction (`N8N_WEBHOOK_SECRET` for Convex → n8n, `CONVEX_WEBHOOK_SECRET` for
-  n8n → Convex) so one leak does not compromise both.
+  n8n → Convex) so one leak does not compromise both. `<METHOD>` is upper case;
+  `<path>` is the URL pathname as the receiver sees it, without the query string
+  and without trailing-slash normalisation. Both sides share one test vector.
 - The receiver verifies **before** parsing or acting on the body, using the
   exact raw bytes. Reject when the signature is missing or malformed, when it
   does not match, or when the timestamp is not a strict integer or is more than

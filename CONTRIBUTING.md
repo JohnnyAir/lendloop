@@ -38,8 +38,8 @@ rules for "done" live in one place: the
 runs them in parallel, then `build` once the app exists. When an early wave
 fails, later gates are reported as `not-run`: that result is partial.
 
-The pre-commit hook runs Prettier and ESLint on staged files and scans the staged
-blobs for secrets.
+The pre-commit hook runs Prettier and ESLint on the working copy of staged files
+and scans the staged blobs themselves for secrets.
 It is a fast first check, not a substitute for `quality:agent`. CI
 (`.github/workflows/quality.yml`) runs the same gates plus a full-history
 Gitleaks scan.

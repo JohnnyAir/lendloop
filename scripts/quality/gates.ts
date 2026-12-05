@@ -59,7 +59,7 @@ export const parseProfile = (value = 'agent'): Profile => {
 };
 
 /** A result for a gate that did not run. */
-export const skipGate =
+const skipGate =
   (status: 'missing' | 'not-run') =>
   (name: string): GateResult => ({ name, status, durationMs: 0, output: '' });
 
