@@ -3,6 +3,7 @@ import { RANGES } from './boundaries.fixtures.ts';
 import {
   addDays,
   countLoanDays,
+  daysBetween,
   doRangesOverlap,
   parseIsoDate,
   parseLoanRange,
@@ -52,6 +53,20 @@ describe('addDays', () => {
     ['across the spring clock change', '2027-03-27', 2, '2027-03-29'],
   ])('given %s, should return %s', (_label, start, days, expected) => {
     const actual = addDays(date(start), days);
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('daysBetween', () => {
+  test.each([
+    ['the same day', '2027-01-10', '2027-01-10', 0],
+    ['the next day', '2027-01-10', '2027-01-11', 1],
+    ['across a month end', '2027-01-30', '2027-02-02', 3],
+    ['across the autumn clock change', '2027-10-30', '2027-11-01', 2],
+    ['an earlier day', '2027-01-10', '2027-01-08', -2],
+  ])('given %s, should return %s', (_label, from, to, expected) => {
+    const actual = daysBetween(date(from), date(to));
 
     expect(actual).toEqual(expected);
   });
