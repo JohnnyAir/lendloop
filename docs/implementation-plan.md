@@ -83,7 +83,7 @@ lib/utils.ts                 shadcn `cn` helper only
 convex/
   schema.ts, auth.config.ts, env.ts
   model/                     pure domain rules, validators, signing, time (no Convex server imports)
-  lib/                       ctx-bound helpers: authz wrappers, applyTransition, removeListing
+  lib/                       ctx-bound helpers: authz wrappers, applyTransition, enqueueEvent, removeListing
   users.ts tools.ts requests.ts admin.ts automation.ts
   http.ts                    signed endpoints for n8n
   crons.ts                   expire stale pending requests
@@ -168,7 +168,8 @@ Nothing is defined twice.
                      │      ▲
           lease expires     │ claim again
                      ▼      │
-                  claimable ┘          failed (Convex gave up) is terminal
+                  claimable ┘          queued | expired claim → failed (Convex gave up)
+                                       failed → delivered (only by complete)
    ```
 
    - **Request notifications.** The transition enqueues a `queued` row and
@@ -210,7 +211,15 @@ Nothing is defined twice.
      `delivered`, because the send really happened.
    - **Request creation.** `requests.create` enqueues
      `notify:<requestId>:pending` (type `request.created`, sent to the owner)
-     through the same enqueue helper that `applyTransition` uses.
+     through `enqueueEvent(ctx, { key, type, recipient })` in `convex/lib/`.
+     That helper both inserts the row and schedules `automation.deliver`, and
+     `applyTransition` uses it too. Keys come from one pure
+     `notificationKey({ requestId, status, reason })`, which leaves out an
+     absent reason.
+   - **Unfinished final attempts.** If the last attempt's failure write finds a
+     live lease, it schedules one follow-up at `leaseUntil`. The follow-up
+     writes `failed` if the row is still `claimed`, so every notification
+     reaches a terminal state.
 
 9. **Signing.** `convex/model/signing.ts` implements the
    [contract](../.agents/skills/lendloop-engineering/references/n8n-integration.md)
@@ -251,8 +260,8 @@ constants: `TOOL_NAME_MAX = 80`, `TOOL_DESCRIPTION_MAX = 500`,
 `REQUEST_NOTE_MAX = 280`, and `LOAN_MAX_DAYS = 30` (inclusive, so
 `end − start ≤ 29`). Convex `args` validators and the client form schemas are
 both built from these constants and the pure parse functions. All text is
-trimmed and must not be empty. Names, descriptions and notes reject control
-characters, including CR and LF, so user text cannot inject mail headers.
+trimmed and must not be empty. Names, descriptions, notes and the first name
+taken from the token reject control characters, including CR and LF, so user text cannot inject mail headers.
 
 ### `users`
 
@@ -314,9 +323,9 @@ These are the only transitions `transition()` allows:
 | `approved` | `cancelled` | `listing_removed` | system, on removal, only before the start date | borrower |
 | `approved` | `returned`  | none              | tool owner, who confirms the tool is back      | borrower |
 
-Creating a request notifies the owner. Overdue is derived as
-`status === 'approved' && endDate < today`; it is never stored. A loan due
-today is not overdue. "Mark returned" is owner-only, because the lender is the
+Creating a request notifies the owner. Overdue is derived by
+`isOverdue({ loan, asOf })` (decision 5) and never stored. A loan due today is
+not overdue. "Mark returned" is owner-only, because the lender is the
 person who can confirm the tool is back.
 
 Indexes:
@@ -328,12 +337,12 @@ Indexes:
 
 ### `automationEvents` (outbox and activity log)
 
-| Field            | Type                                                                                                                                                                                           | Notes                                                                           |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `requestId`      | `Id<'borrowRequests'>`                                                                                                                                                                         |                                                                                 |
-| `kind`           | `'request_notification' \| 'overdue_reminder'`                                                                                                                                                 |                                                                                 |
-| `idempotencyKey` | string                                                                                                                                                                                         | `notify:<requestId>:<status>:<reason>` or `reminder:<requestId>:<date>`; unique |
-| `delivery`       | `{ status: 'queued'; attempts }`<br>`{ status: 'claimed'; attempts; leaseUntil }`<br>`{ status: 'delivered'; attempts; deliveredAt }`<br>`{ status: 'failed'; attempts; failedAt; errorCode }` | No error bodies and no PII                                                      |
+| Field            | Type                                                                                                                                                                                           | Notes                                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `requestId`      | `Id<'borrowRequests'>`                                                                                                                                                                         |                                                                                                       |
+| `kind`           | `'request_notification' \| 'overdue_reminder'`                                                                                                                                                 |                                                                                                       |
+| `idempotencyKey` | string                                                                                                                                                                                         | `notificationKey`: `notify:<requestId>:<status>[:<reason>]`, or `reminder:<requestId>:<date>`; unique |
+| `delivery`       | `{ status: 'queued'; attempts }`<br>`{ status: 'claimed'; attempts; leaseUntil }`<br>`{ status: 'delivered'; attempts; deliveredAt }`<br>`{ status: 'failed'; attempts; failedAt; errorCode }` | No error bodies and no PII                                                                            |
 
 Ordering uses Convex's built-in `_creationTime`. Indexes: `by_key`
 (`idempotencyKey`), `by_request` (`requestId`), `by_delivery_status`
@@ -345,38 +354,39 @@ The n8n error workflow writes these rows through the signed failure endpoint.
 
 - Fields: `executionId` (the idempotency key), `workflowName`, `failedNode`,
   `errorCode`, `occurredAt`.
-- Every string has a length limit.
+- Every string has a length limit, and `errorCode` is a union validator built
+  from the same allow-list the error workflow uses.
 - No payloads, and no messages that could carry PII.
 - Index: `by_execution`.
 
 ## 5. Convex function surface
 
-| Function                                 | Kind              | Access, and what it returns                                                                                                                                                               | Req           |
-| ---------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `tools.listPublic({ asOf })`             | query (no auth)   | Anyone. Tools that are `available` on `asOf`, as `{ name, category }`. Reads at most 300 listed tools through the index and returns at most 100. `asOf` must be a valid `YYYY-MM-DD` date | PUB-2         |
-| `users.ensureCurrent`                    | mutation          | Signed in                                                                                                                                                                                 | RBAC-2        |
-| `users.getCurrent`                       | query             | Signed in. Own `firstName`, `role` and `isTrustedLender`                                                                                                                                  | RBAC-2        |
-| `tools.list({ category, asOf, cursor })` | query (paginated) | Signed in. Availability, owner first name, `isTrustedLender`, `isMine`                                                                                                                    | APP-5         |
-| `tools.listMine`                         | query             | Signed in                                                                                                                                                                                 | APP-6         |
-| `tools.create`                           | mutation          | Signed in. Args: `name`, `category`, `condition`, `description` only                                                                                                                      | APP-1         |
-| `tools.update`                           | mutation          | Owner, listed tools only. Same args plus `toolId`                                                                                                                                         | APP-1, RBAC-1 |
-| `tools.remove`                           | mutation          | Owner, listed tools only                                                                                                                                                                  | RBAC-1        |
-| `requests.create`                        | mutation          | Signed in. Not your own tool; listed tools only                                                                                                                                           | APP-2         |
-| `requests.approve` / `decline`           | mutation          | Tool owner                                                                                                                                                                                | APP-3         |
-| `requests.cancel`                        | mutation          | Borrower; pending only                                                                                                                                                                    | RBAC-3        |
-| `requests.markReturned`                  | mutation          | Tool owner; approved only                                                                                                                                                                 | APP-4         |
-| `requests.listMine` / `listIncoming`     | query (paginated) | Parties only, with an activity summary                                                                                                                                                    | APP-6, AUT-7  |
-| `admin.removeTool`                       | mutation          | Admin                                                                                                                                                                                     | RBAC table    |
-| `admin.listLoans({ status, cursor })`    | query (paginated) | Admin. `requestId`, tool name, both first names, dates, status, last delivery status                                                                                                      | RBAC table    |
-| `admin.listUsers({ cursor })`            | query (paginated) | Admin. `userId`, `firstName`, `role`, `isTrustedLender`; no email                                                                                                                         | RBAC table    |
-| `admin.setTrustedLender`                 | mutation          | Admin                                                                                                                                                                                     | RBAC table    |
-| `admin.listAutomationFailures`           | query (paginated) | Admin                                                                                                                                                                                     | AUT-6         |
-| `admin.setRole`                          | internalMutation  | An operator, through the CLI only                                                                                                                                                         | RBAC-2        |
-| `automation.deliver`                     | internalAction    | Scheduler                                                                                                                                                                                 | AUT-1         |
-| `POST /n8n/deliveries/claim`             | httpAction        | n8n, signed                                                                                                                                                                               | AUT-2, AUT-5  |
-| `POST /n8n/deliveries/complete`          | httpAction        | n8n, signed, idempotent                                                                                                                                                                   | AUT-2, AUT-5  |
-| `POST /n8n/overdue-loans`                | httpAction        | n8n, signed, paged                                                                                                                                                                        | AUT-2         |
-| `POST /n8n/workflow-failures`            | httpAction        | n8n, signed, idempotent                                                                                                                                                                   | AUT-6         |
+| Function                                 | Kind              | Access, and what it returns                                                                                                                                                         | Req           |
+| ---------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `tools.listPublic({ asOf })`             | query (no auth)   | Anyone. `{ tools: [{ name, category }], truncated }` for tools `available` on `asOf`. Scans at most 300 listed tools, returns at most 100; `asOf` must be a valid `YYYY-MM-DD` date | PUB-2         |
+| `users.ensureCurrent`                    | mutation          | Signed in                                                                                                                                                                           | RBAC-2        |
+| `users.getCurrent`                       | query             | Signed in. Own `firstName`, `role` and `isTrustedLender`                                                                                                                            | RBAC-2        |
+| `tools.list({ category, asOf, cursor })` | query (paginated) | Signed in. Availability, owner first name, `isTrustedLender`, `isMine`                                                                                                              | APP-5         |
+| `tools.listMine`                         | query             | Signed in                                                                                                                                                                           | APP-6         |
+| `tools.create`                           | mutation          | Signed in. Args: `name`, `category`, `condition`, `description` only                                                                                                                | APP-1         |
+| `tools.update`                           | mutation          | Owner, listed tools only. Same args plus `toolId`                                                                                                                                   | APP-1, RBAC-1 |
+| `tools.remove`                           | mutation          | Owner, listed tools only                                                                                                                                                            | RBAC-1        |
+| `requests.create`                        | mutation          | Signed in. Not your own tool; listed tools only                                                                                                                                     | APP-2         |
+| `requests.approve` / `decline`           | mutation          | Tool owner                                                                                                                                                                          | APP-3         |
+| `requests.cancel`                        | mutation          | Borrower; pending only                                                                                                                                                              | RBAC-3        |
+| `requests.markReturned`                  | mutation          | Tool owner; approved only                                                                                                                                                           | APP-4         |
+| `requests.listMine` / `listIncoming`     | query (paginated) | Parties only, with an activity summary                                                                                                                                              | APP-6, AUT-7  |
+| `admin.removeTool`                       | mutation          | Admin                                                                                                                                                                               | RBAC table    |
+| `admin.listLoans({ status, cursor })`    | query (paginated) | Admin. `requestId`, tool name, both first names, dates, status, last delivery status                                                                                                | RBAC table    |
+| `admin.listUsers({ cursor })`            | query (paginated) | Admin. `userId`, `firstName`, `role`, `isTrustedLender`; no email                                                                                                                   | RBAC table    |
+| `admin.setTrustedLender`                 | mutation          | Admin                                                                                                                                                                               | RBAC table    |
+| `admin.listAutomationFailures`           | query (paginated) | Admin                                                                                                                                                                               | AUT-6         |
+| `admin.setRole`                          | internalMutation  | An operator, through the CLI only                                                                                                                                                   | RBAC-2        |
+| `automation.deliver`                     | internalAction    | Scheduler                                                                                                                                                                           | AUT-1         |
+| `POST /n8n/deliveries/claim`             | httpAction        | n8n, signed                                                                                                                                                                         | AUT-2, AUT-5  |
+| `POST /n8n/deliveries/complete`          | httpAction        | n8n, signed, idempotent                                                                                                                                                             | AUT-2, AUT-5  |
+| `POST /n8n/overdue-loans`                | httpAction        | n8n, signed, paged                                                                                                                                                                  | AUT-2         |
+| `POST /n8n/workflow-failures`            | httpAction        | n8n, signed, idempotent                                                                                                                                                             | AUT-6         |
 
 Every `returns` shape is a validator, and a test asserts its exact key set.
 
@@ -430,9 +440,10 @@ signature.
   - `requestId` is validated with `normalizeId`.
   - A reminder for a loan that is no longer overdue returns `skip`.
   - An unknown `eventKey` returns `404`.
-- `POST /n8n/deliveries/complete` with body `{ eventKey }` marks the event
-  `delivered`. Completing an event that is already delivered returns `200` with
-  the same record. Completing an event that is not claimed returns `409`.
+- `POST /n8n/deliveries/complete` with body `{ eventKey }` marks a `claimed`
+  or `failed` event `delivered`. Completing an event that is already delivered
+  returns `200` with the same record. Completing a `queued` event, which no run
+  has claimed, returns `409`.
 - `POST /n8n/workflow-failures` with body
   `{ executionId, workflowName, failedNode, errorCode }`. It is idempotent on
   `executionId`.
@@ -598,7 +609,7 @@ Acceptance criteria:
       `Referrer-Policy` and `frame-ancestors 'none'`. A unit test covers the
       header builder.
 - [ ] The architecture table in the engineering skill matches the real layout,
-      including `convex/lib/` for the ctx-bound authz helpers.
+      including `convex/lib/` for ctx-bound helpers.
 
 ### T2: Local stack with Docker Compose, Convex and env (M)
 
@@ -656,7 +667,9 @@ parallel with T2 and T3.
 - `toLocalDate`, `parseIsoDate`, `doRangesOverlap` and `countLoanDays`
 - `transition()`, `deriveAvailability()`, `effectiveEndDate()` and
   `isOverdue()`
-- `claimDelivery()` and `completeDelivery()` in `convex/model/delivery.ts`
+- `claimDelivery()`, `completeDelivery()` and `failDelivery()` in
+  `convex/model/delivery.ts`
+- `notificationKey()`
 - `selectRecipient()`, which picks the recipient from the status and reason
 - `nextRetryDelay()`
 
@@ -682,7 +695,10 @@ Acceptance criteria:
       ranges of 29 and 30 days.
 - [ ] `toLocalDate` is correct on both sides of local midnight and of UTC
       midnight.
-- [ ] `selectRecipient` is covered for every (status, reason) pair.
+- [ ] `selectRecipient` is covered for every (status, reason) pair, including
+      `pending` (creation, to the owner).
+- [ ] `notificationKey` builds one key per (status, reason) pair, with no
+      `undefined` segment.
 - [ ] No module in `convex/model/` imports Convex server code, calls
       `Date.now()`, or calls `new Date()` without an argument. A
       `no-restricted-syntax` rule scoped to `convex/model/**` enforces this.
@@ -701,7 +717,9 @@ Acceptance criteria:
 
 - [ ] `listPublic` returns only tools that are available on `asOf`, with the
       scan and the output both bounded, as exactly `{ name, category }`. A
-      malformed `asOf` is rejected. A key-set test fails if a field is
+      malformed `asOf` is rejected. With 301 tools where the first 300 are
+      unavailable, the result is marked `truncated`, and the page says it is
+      showing some tools rather than "none available". A key-set test fails if a field is
       added.
 - [ ] `tools.list` never returns `ownerId` or an email (key-set test).
 - [ ] `update` and `remove` by another user return `NOT_FOUND`, and the owner
@@ -749,8 +767,10 @@ Acceptance criteria:
 - [ ] An illegal transition through the API is rejected, for example approving
       a declined request or marking a pending one returned.
 - [ ] Of two overlapping approvals, the second fails. Approving a request
-      whose start date has passed fails with `EXPIRED`.
-- [ ] Creating a request enqueues exactly one event, addressed to the owner.
+      whose start date was yesterday fails with `EXPIRED`; one that starts
+      today is approved.
+- [ ] Creating a request enqueues exactly one event, addressed to the owner,
+      and schedules its delivery.
 - [ ] Approving a request declines the overlapping pending requests
       (`overlap`) and leaves non-overlapping ones pending.
 - [ ] Owner removal and admin removal produce the same cascade: pending
@@ -840,7 +860,9 @@ Acceptance criteria:
 - [ ] A payload builder test asserts the exact key set for each event type,
       including `request.created`.
 - [ ] A final transient failure recorded after n8n completed the event leaves
-      the row `delivered`.
+      the row `delivered`. One recorded during a live lease leaves it
+      `claimed`, and the follow-up marks it `failed` once the lease expires
+      uncompleted.
 - [ ] A transient error (`503`) is retried up to 5 attempts and then recorded
       as `failed`. A `401` is recorded as `failed` after one attempt. A `200`
       leaves the event for n8n to complete.
@@ -863,12 +885,12 @@ Acceptance criteria:
 - [ ] Claim and complete: a second claim on the same day returns `skip` once
       the reminder is delivered. A claim with an expired lease returns
       `proceed`. A claim with a live lease returns `busy`. Completing twice
-      leaves one record. Completing an unclaimed
-      event returns `409`.
+      leaves one record. Completing a `queued` event returns `409`, and
+      completing a `failed` one marks it `delivered`.
 - [ ] A loan due today is not in the overdue list, and a loan that is no longer
       overdue gets `skip`.
 - [ ] Claiming a `failed` event returns `skip`. A reused `executionId` with a
-      different body returns `409`.
+      different body returns `409`, and an unknown `errorCode` returns `400`.
 - [ ] Paging: 101 overdue loans come back as two pages, and none are missing.
 - [ ] The overdue response contains exactly the documented fields.
 
