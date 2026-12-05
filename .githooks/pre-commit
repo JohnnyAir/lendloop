@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fast first check on staged files: Prettier, ESLint and the secret scan.
+# Not a substitute for `npm run quality:agent`. Skip once with `git commit --no-verify`.
+set -e
+
+# Symlinks (CLAUDE.md, .claude/skills) are skipped: the tools reject them and their targets are checked.
+files=$(git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r f; do [ -L "$f" ] || printf '%s\n' "$f"; done)
+[ -z "$files" ] && exit 0
+
+format=$(printf '%s\n' "$files" | grep -E '\.(ts|tsx|js|mjs|cjs|json|md|css|ya?ml)$' || true)
+if [ -n "$format" ]; then
+  printf '%s\n' "$format" | xargs npx prettier --check --ignore-unknown
+fi
+
+lint=$(printf '%s\n' "$files" | grep -E '\.(ts|tsx|js|mjs|cjs)$' || true)
+if [ -n "$lint" ]; then
+  printf '%s\n' "$lint" | xargs npx eslint --max-warnings 0 --no-warn-ignored
+fi
+
+npm run --silent guard:secrets

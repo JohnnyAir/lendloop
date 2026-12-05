@@ -1,0 +1,133 @@
+import { describe, expect, test } from 'vitest';
+import { checkWorkflow, checkWorkflowText } from './n8n-workflows.ts';
+
+const FAKE_RANDOM = 'f3Kd9Qp2Zx7Lm4Vb8Nc1Rt6Y';
+
+const createHttpNode = ({ parameters = {}, retryOnFail = true, credentials = {} } = {}) => ({
+  name: 'Call Convex',
+  type: 'n8n-nodes-base.httpRequest',
+  retryOnFail,
+  parameters,
+  credentials,
+});
+
+const createWorkflow = ({
+  nodes = [createHttpNode()] as readonly ReturnType<typeof createHttpNode>[],
+  pinData = {},
+  errorWorkflow = 'error-handler',
+} = {}) => ({ nodes, pinData, settings: { errorWorkflow } });
+
+describe('checkWorkflow', () => {
+  test('given a clean workflow, should report nothing', () => {
+    const actual = checkWorkflow(createWorkflow());
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a literal Authorization header, should report it', () => {
+    const actual = checkWorkflow(
+      createWorkflow({
+        nodes: [
+          createHttpNode({
+            parameters: {
+              headerParameters: { parameters: [{ name: 'Authorization', value: 'Bearer abc' }] },
+            },
+          }),
+        ],
+      }),
+    );
+    const expected = [
+      'node "Call Convex" parameters.headerParameters.parameters[0]: literal value for a sensitive header/field',
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a header value taken from an expression, should report nothing', () => {
+    const actual = checkWorkflow(
+      createWorkflow({
+        nodes: [
+          createHttpNode({
+            parameters: {
+              headerParameters: {
+                parameters: [{ name: 'X-LendLoop-Signature', value: '={{ $json.signature }}' }],
+              },
+            },
+          }),
+        ],
+      }),
+    );
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a secret-shaped value in a parameter, should report it', () => {
+    const actual = checkWorkflow(
+      createWorkflow({
+        nodes: [createHttpNode({ parameters: { body: `API_KEY=${FAKE_RANDOM}` } })],
+      }),
+    );
+    const expected = ['node "Call Convex" parameters.body: value looks like a secret'];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given inline credential data, should report it', () => {
+    const actual = checkWorkflow(
+      createWorkflow({
+        nodes: [
+          createHttpNode({ credentials: { httpHeaderAuth: { id: '1', name: 'x', value: 'y' } } }),
+        ],
+      }),
+    );
+    const expected = [
+      'node "Call Convex" credentials.httpHeaderAuth: must only reference {id, name}',
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given pinned data, no error workflow and no retry, should report all three', () => {
+    const actual = checkWorkflow(
+      createWorkflow({
+        nodes: [createHttpNode({ retryOnFail: false })],
+        pinData: { Webhook: [{ json: { email: 'a@example.com' } }] },
+        errorWorkflow: '',
+      }),
+    );
+    const expected = [
+      'pinData must be empty (exports can carry real sample data)',
+      'settings.errorWorkflow must be set so failed runs are visible',
+      'node "Call Convex": HTTP Request must enable "Retry On Fail"',
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the error workflow itself, should not require an error workflow', () => {
+    const actual = checkWorkflow({
+      nodes: [{ name: 'On error', type: 'n8n-nodes-base.errorTrigger' }],
+    });
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('checkWorkflowText', () => {
+  test('given invalid JSON, should report it', () => {
+    const actual = checkWorkflowText('{ nope');
+    const expected = ['invalid JSON'];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given nodes that are not an array, should report the shape instead of crashing', () => {
+    const actual = checkWorkflowText('{ "nodes": "oops" }');
+    const expected = ['nodes must be an array of objects'];
+
+    expect(actual).toEqual(expected);
+  });
+});
