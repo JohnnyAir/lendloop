@@ -18,7 +18,7 @@ export type PublicToolsResult =
   | Readonly<{ status: 'error'; error: Error }>
   | Readonly<{
       status: 'success';
-      data: Readonly<{ tools: readonly PublicTool[]; truncated: PublicToolsData['truncated'] }>;
+      data: Readonly<{ tools: readonly PublicTool[]; truncated: boolean }>;
     }>;
 
 /**
