@@ -1,4 +1,5 @@
-import { checkText, type TextCheck } from '@/convex/model/text';
+import { checkText } from '@/convex/model/text';
+import { textMessage } from '@/lib/text-messages';
 import {
   isCategory,
   isCondition,
@@ -34,20 +35,6 @@ export const EMPTY_TOOL_FORM: ToolFormValues = {
   condition: '',
   description: '',
 };
-
-type TextReason = Extract<TextCheck, { ok: false }>['reason'];
-
-const TEXT_MESSAGES: Readonly<
-  Record<TextReason, (field: Readonly<{ label: string; max: number }>) => string>
-> = {
-  empty: ({ label }) => `Enter a ${label}.`,
-  too_long: ({ max }) => `Use at most ${String(max)} characters.`,
-  control_characters: () => 'Remove line breaks and special characters.',
-};
-
-/** The message for a failed `checkText`, or undefined when it passed. */
-export const textMessage = (check: TextCheck, field: Readonly<{ label: string; max: number }>) =>
-  check.ok ? undefined : TEXT_MESSAGES[check.reason](field);
 
 /**
  * Checks the form with the same text rules and limits the server uses (`checkText` backs

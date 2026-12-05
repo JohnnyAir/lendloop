@@ -52,7 +52,9 @@ export const isRangeBooked = async (
  * back (or `asOf` while it is overdue): approved loans never overlap, so the latest-started
  * one ends last. Loans starting after `asOf` are listed as they are; they start within the
  * booking horizon of the day they were approved, so for today's `asOf` there are at most
- * BOOKING_HORIZON_DAYS of them, and the read is capped there whatever `asOf` a caller sends.
+ * BOOKING_HORIZON_DAYS of them. The read is capped there whatever `asOf` a caller sends, so an
+ * `asOf` behind the server's today can miss the farthest loans; `requests.create` still
+ * rejects any overlap with them.
  */
 export const listBookedRanges = async (
   ctx: QueryCtx,

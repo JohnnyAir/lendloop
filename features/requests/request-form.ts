@@ -1,5 +1,5 @@
 import { checkText } from '@/convex/model/text';
-import { textMessage } from '@/features/tools/tool-form';
+import { textMessage } from '@/lib/text-messages';
 import {
   BOOKING_HORIZON_DAYS,
   doRangesOverlap,

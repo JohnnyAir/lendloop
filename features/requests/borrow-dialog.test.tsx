@@ -242,4 +242,51 @@ describe('BorrowDialog', () => {
 
     expect(actual).toEqual(expected);
   });
+
+  test('given a request that succeeds after the dialog was closed, should confirm it on reopen', async () => {
+    const resolve = vi.fn<(value: unknown) => void>();
+    create.mockReturnValue(
+      new Promise((resolveWith) => {
+        resolve.mockImplementation(resolveWith);
+      }),
+    );
+    openDialog();
+    choose('2027-01-11', '2027-01-12');
+    send();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await act(async () => {
+      resolve('request_1');
+      await Promise.resolve();
+    });
+    open();
+
+    const actual = screen.queryByText(/Request sent/u) !== null;
+    const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a failure seen and the dialog closed, should reopen with an empty form', async () => {
+    create.mockRejectedValue(new ConvexError({ code: 'UNAVAILABLE' }));
+    openDialog();
+    choose('2027-01-11', '2027-01-12');
+    send();
+    await screen.findByRole('alert');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    open();
+
+    const actual = {
+      alerts: screen.queryAllByRole('alert').length,
+      start: screen.getByLabelText<HTMLInputElement>('Start date').value,
+    };
+    const expected = { alerts: 0, start: '' };
+
+    expect(actual).toEqual(expected);
+  });
 });

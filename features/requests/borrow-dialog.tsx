@@ -190,16 +190,22 @@ export const BorrowDialog = ({ toolId, name, trigger }: BorrowDialogProps) => {
   const booked = ranges === undefined ? undefined : toDateRanges(ranges);
 
   /**
-   * Starts a fresh request from today's date. A request still sending, or one that failed while
-   * the dialog was closed, keeps its dates and status so its outcome is never lost.
+   * Opens on today's date. An outcome that arrived while the dialog was closed (sent or failed)
+   * and a request still sending are kept, so the borrower always sees how it ended; otherwise
+   * the form starts empty.
    */
   const start = () => {
-    if (submission.status === 'sending') return;
     setAsOf(toLocalDate(Date.now()));
-    if (submission.status === 'failed') return;
+    if (submission.status !== 'idle') return;
     setValues(EMPTY_REQUEST_FORM);
     setErrors({});
-    setSubmission({ status: 'idle' });
+  };
+
+  /** Closing after seeing an outcome lets the next opening start a fresh request. */
+  const finish = () => {
+    if (submission.status === 'sent' || submission.status === 'failed') {
+      setSubmission({ status: 'idle' });
+    }
   };
 
   const submit = () => {
@@ -226,6 +232,7 @@ export const BorrowDialog = ({ toolId, name, trigger }: BorrowDialogProps) => {
       open={open}
       onOpenChange={(next) => {
         if (next) start();
+        else finish();
         setOpen(next);
       }}
     >
