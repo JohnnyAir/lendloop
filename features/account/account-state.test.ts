@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
   INITIAL_SYNC,
   retrySync,
@@ -9,64 +9,56 @@ import {
 
 const onRetry = () => undefined;
 const failed: SyncState = { status: 'failed', attempt: 2, message: 'Something went wrong.' };
+const ready: SyncState = { status: 'ready' };
 
 describe('toAccountState', () => {
-  it('is loading while Convex auth is loading, whatever the sync state', () => {
-    expect(
-      toAccountState({ isLoading: true, isAuthenticated: false, sync: failed, onRetry }),
-    ).toEqual({ status: 'loading' });
-  });
+  test.each([
+    ['auth loading after a failure', true, false, failed, { status: 'loading' }],
+    ['no identity after an earlier sync', false, false, ready, { status: 'signed-out' }],
+    ['a sync in progress', false, true, INITIAL_SYNC, { status: 'loading' }],
+    ['a synced user', false, true, ready, { status: 'ready' }],
+  ] as const)(
+    'given %s, should return %j',
+    (_label, isLoading, isAuthenticated, sync, expected) => {
+      const actual = toAccountState({ isLoading, isAuthenticated, sync, onRetry });
 
-  it('is signed out when Convex has no identity, even if a sync finished earlier', () => {
-    expect(
-      toAccountState({
-        isLoading: false,
-        isAuthenticated: false,
-        sync: { status: 'ready' },
-        onRetry,
-      }),
-    ).toEqual({ status: 'signed-out' });
-  });
+      expect(actual).toEqual(expected);
+    },
+  );
 
-  it('is loading while the user row is syncing', () => {
-    expect(
-      toAccountState({ isLoading: false, isAuthenticated: true, sync: INITIAL_SYNC, onRetry }),
-    ).toEqual({ status: 'loading' });
-  });
+  test('given a failed sync, should carry the message and the retry handler', () => {
+    const actual = toAccountState({
+      isLoading: false,
+      isAuthenticated: true,
+      sync: failed,
+      onRetry,
+    });
+    const expected = { status: 'failed', message: 'Something went wrong.', onRetry };
 
-  it('carries the message and the retry handler when the sync failed', () => {
-    expect(
-      toAccountState({ isLoading: false, isAuthenticated: true, sync: failed, onRetry }),
-    ).toEqual({ status: 'failed', message: 'Something went wrong.', onRetry });
-  });
-
-  it('is ready only when authenticated and synced', () => {
-    expect(
-      toAccountState({
-        isLoading: false,
-        isAuthenticated: true,
-        sync: { status: 'ready' },
-        onRetry,
-      }),
-    ).toEqual({ status: 'ready' });
+    expect(actual).toEqual(expected);
   });
 });
 
 describe('toPendingAttempt', () => {
-  it('returns the attempt only while syncing', () => {
-    expect(toPendingAttempt({ status: 'syncing', attempt: 3 })).toBe(3);
-    expect(toPendingAttempt({ status: 'ready' })).toBeUndefined();
-    expect(toPendingAttempt(failed)).toBeUndefined();
+  test.each([
+    ['syncing attempt 3', { status: 'syncing', attempt: 3 } as const, 3],
+    ['ready', ready, undefined],
+    ['failed', failed, undefined],
+  ])('given %s, should return %s', (_label, sync, expected) => {
+    const actual = toPendingAttempt(sync);
+
+    expect(actual).toEqual(expected);
   });
 });
 
 describe('retrySync', () => {
-  it('starts the next attempt after a failure', () => {
-    expect(retrySync(failed)).toEqual({ status: 'syncing', attempt: 3 });
-  });
+  test.each([
+    ['a failure on attempt 2', failed, { status: 'syncing', attempt: 3 }],
+    ['ready', ready, ready],
+    ['a sync in progress', INITIAL_SYNC, INITIAL_SYNC],
+  ])('given %s, should return %j', (_label, sync, expected) => {
+    const actual = retrySync(sync);
 
-  it('leaves other states unchanged', () => {
-    expect(retrySync({ status: 'ready' })).toEqual({ status: 'ready' });
-    expect(retrySync(INITIAL_SYNC)).toBe(INITIAL_SYNC);
+    expect(actual).toEqual(expected);
   });
 });

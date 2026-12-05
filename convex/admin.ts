@@ -16,12 +16,11 @@ export const setRole = internalMutation({
     const normalised = parseEmail(email);
     if (normalised === null) throw appError('INVALID_INPUT');
     // Two rows can share an email (an account deleted and re-created in Clerk). Refuse rather
-    // than guess which one the operator means; they can use the dashboard to pick the row.
-    const matches = await ctx.db
+    // than guess which one the operator means; the stale row must be removed first.
+    const [user, other] = await ctx.db
       .query('users')
       .withIndex('by_email', (q) => q.eq('email', normalised))
       .take(2);
-    const [user, other] = matches;
     if (user === undefined) throw appError('NOT_FOUND');
     if (other !== undefined) throw appError('CONFLICT');
     await ctx.db.patch('users', user._id, { role });

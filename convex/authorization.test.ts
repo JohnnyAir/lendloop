@@ -1,6 +1,8 @@
 // @vitest-environment edge-runtime
 import { describe, expect, test } from 'vitest';
 import { makeFunctionReference } from 'convex/server';
+import { v, type PropertyValidators, type ValidatorJSON } from 'convex/values';
+import { publicQuery } from './lib/functions.ts';
 import { createTest, modules, outcomeOf } from './test.setup.ts';
 
 /**
@@ -25,8 +27,11 @@ type RegisteredFunction = Readonly<{
 
 type FunctionKind = 'query' | 'mutation' | 'action';
 
-const kindOf = ({ isQuery, isMutation }: RegisteredFunction): FunctionKind =>
-  isQuery === true ? 'query' : isMutation === true ? 'mutation' : 'action';
+const kindOf = ({ isQuery, isMutation }: RegisteredFunction): FunctionKind => {
+  if (isQuery === true) return 'query';
+  if (isMutation === true) return 'mutation';
+  return 'action';
+};
 
 /** Argument names that would let a client claim privileges it was never given. */
 const PRIVILEGED_ARG_NAMES: ReadonlySet<string> = new Set([
@@ -36,6 +41,44 @@ const PRIVILEGED_ARG_NAMES: ReadonlySet<string> = new Set([
   'userId',
   'tokenIdentifier',
 ]);
+
+/**
+ * Every place in a validator tree that lets a client send a privilege: a field named in
+ * PRIVILEGED_ARG_NAMES at any depth, or `any`/`record`, which accept field names unchecked.
+ */
+const findPrivilegeLeaks = (json: ValidatorJSON, path: string): readonly string[] => {
+  switch (json.type) {
+    case 'any':
+    case 'record':
+      return [`${path}: ${json.type}`];
+    case 'object':
+      return Object.entries(json.value).flatMap(([field, { fieldType }]) => [
+        ...(PRIVILEGED_ARG_NAMES.has(field) ? [`${path}.${field}`] : []),
+        ...findPrivilegeLeaks(fieldType, `${path}.${field}`),
+      ]);
+    case 'union':
+      return json.value.flatMap((member) => findPrivilegeLeaks(member, path));
+    case 'array':
+      return findPrivilegeLeaks(json.value, `${path}[]`);
+    case 'null':
+    case 'number':
+    case 'bigint':
+    case 'boolean':
+    case 'string':
+    case 'bytes':
+    case 'literal':
+    case 'id':
+    case 'function':
+    case 'commitTs':
+      return [];
+  }
+};
+
+/** Problems with a public function's declared arguments; arguments must be an object. */
+const auditArgs = (name: string, json: ValidatorJSON): readonly string[] =>
+  json.type === 'object'
+    ? findPrivilegeLeaks(json, name)
+    : [`${name}: arguments must be an object validator, got ${json.type}`];
 
 const isRegisteredFunction = (value: unknown): value is RegisteredFunction =>
   typeof value === 'function' &&
@@ -59,14 +102,24 @@ const listPublicFunctions = async () => {
       .map(([name, value]) => ({
         name: `${path.slice(2).replace(/\.ts$/, '')}:${name}`,
         kind: kindOf(value),
-        argNames: Object.keys(
-          (JSON.parse(value.exportArgs()) as { value?: Record<string, unknown> }).value ?? {},
-        ),
+        args: JSON.parse(value.exportArgs()) as ValidatorJSON,
       })),
   );
 };
 
 describe('public Convex functions', () => {
+  const callAs = (kind: FunctionKind, name: string, args: Record<string, unknown>) => {
+    const t = createTest();
+    switch (kind) {
+      case 'query':
+        return t.query(makeFunctionReference<'query'>(name), args);
+      case 'mutation':
+        return t.mutation(makeFunctionReference<'mutation'>(name), args);
+      case 'action':
+        return t.action(makeFunctionReference<'action'>(name), args);
+    }
+  };
+
   test('should discover the registered public functions', async () => {
     const actual = (await listPublicFunctions()).map(({ name }) => name).toSorted();
     const expected = Object.keys(SAMPLE_ARGS)
@@ -77,20 +130,13 @@ describe('public Convex functions', () => {
   });
 
   test('given a signed-out caller, should reject every non-public function with UNAUTHENTICATED', async () => {
-    const t = createTest();
     const functions = (await listPublicFunctions()).filter(
       ({ name }) => !PUBLIC_BY_DESIGN.has(name),
     );
     const outcomes = await Promise.all(
       functions.map(async ({ name, kind }) => {
         const args = SAMPLE_ARGS[name] ?? {};
-        const call =
-          kind === 'query'
-            ? t.query(makeFunctionReference<'query'>(name), args)
-            : kind === 'mutation'
-              ? t.mutation(makeFunctionReference<'mutation'>(name), args)
-              : t.action(makeFunctionReference<'action'>(name), args);
-        return [name, await outcomeOf(call)] as const;
+        return [name, await outcomeOf(callAs(kind, name, args))] as const;
       }),
     );
 
@@ -100,13 +146,50 @@ describe('public Convex functions', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given every public function, should accept no argument that names a privilege or owner', async () => {
+  test('given every public function, should declare object args that name no privilege or owner', async () => {
     const functions = await listPublicFunctions();
 
-    const actual = functions.flatMap(({ name, argNames }) =>
-      argNames.filter((arg) => PRIVILEGED_ARG_NAMES.has(arg)).map((arg) => `${name}(${arg})`),
-    );
+    const actual = functions.flatMap(({ name, args }) => auditArgs(name, args));
     const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+/** The args JSON Convex exports for a function declared with these args. */
+const exportedArgs = (args: PropertyValidators | undefined): ValidatorJSON => {
+  const registered: unknown = publicQuery({ args, handler: () => null });
+  if (!isRegisteredFunction(registered)) throw new Error('expected a registered function');
+  return JSON.parse(registered.exportArgs()) as ValidatorJSON;
+};
+
+describe('auditArgs', () => {
+  test.each([
+    ['plain object args', exportedArgs({ toolId: v.string() }), []],
+    [
+      'no args declared (exported as any)',
+      exportedArgs(undefined),
+      ['f: arguments must be an object validator, got any'],
+    ],
+    ['a top-level role', exportedArgs({ role: v.string() }), ['f.role']],
+    [
+      'a role nested in an object',
+      exportedArgs({ patch: v.object({ role: v.string() }) }),
+      ['f.patch.role'],
+    ],
+    [
+      'an owner id inside a union member',
+      exportedArgs({ by: v.union(v.null(), v.object({ ownerId: v.string() })) }),
+      ['f.by.ownerId'],
+    ],
+    [
+      'a record, which accepts any field name',
+      exportedArgs({ fields: v.record(v.string(), v.string()) }),
+      ['f.fields: record'],
+    ],
+    ['an any inside an array', exportedArgs({ items: v.array(v.any()) }), ['f.items[]: any']],
+  ])('given %s, should report %j', (_label, json, expected) => {
+    const actual = auditArgs('f', json);
 
     expect(actual).toEqual(expected);
   });

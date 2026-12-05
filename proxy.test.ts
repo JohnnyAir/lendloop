@@ -84,7 +84,7 @@ describe('handleRequest', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a protected path and a signed-out visitor, should not set the CSP response', async () => {
+  test('given a protected path and a signed-out visitor, should propagate the protect redirect', async () => {
     const redirect = new Error('NEXT_REDIRECT');
     const auth = {
       protect: () => Promise.reject(redirect),

@@ -125,14 +125,19 @@ export default tseslint.config(
           patterns: [
             {
               group: ['**/_generated/server'],
-              importNames: ['query', 'mutation', 'action'],
+              importNames: ['query', 'mutation', 'action', 'httpAction'],
               message: 'Use a builder from convex/lib/functions.ts.',
             },
           ],
           paths: [
             {
               name: 'convex/server',
-              importNames: ['queryGeneric', 'mutationGeneric', 'actionGeneric'],
+              importNames: [
+                'queryGeneric',
+                'mutationGeneric',
+                'actionGeneric',
+                'httpActionGeneric',
+              ],
               message: 'Use a builder from convex/lib/functions.ts.',
             },
           ],
