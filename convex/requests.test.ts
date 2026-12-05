@@ -5,7 +5,7 @@ import type { Id } from './_generated/dataModel';
 import { PENDING_PER_TOOL_MAX } from './lib/requests.ts';
 import { removeListing } from './lib/tools.ts';
 import type { RemovalReason, RequestState } from './model/requests.ts';
-import { addDays, toLocalDate } from './model/time.ts';
+import { addDays, BOOKING_HORIZON_DAYS, toLocalDate } from './model/time.ts';
 import { EXPIRY_BATCH_SIZE } from './requests.ts';
 import { createIdentity, createTest, outcomeOf } from './test.setup.ts';
 
@@ -823,5 +823,85 @@ describe('requests.listMine and requests.listIncoming', () => {
     };
 
     expect(actual).toMatchObject(expected);
+  });
+});
+
+describe('requests.bookedRanges', () => {
+  test('given loans in progress, upcoming, returned and pending, should return only the blocked dates from today', async () => {
+    const { t, alice, bob, carol, toolId } = await setup();
+    const loan = (from: number, to: number, state: RequestState) =>
+      insertRequest(t, { toolId, owner: alice, borrower: carol, from, to, state });
+    await loan(-6, -4, APPROVED);
+    await loan(-3, -1, APPROVED);
+    await loan(3, 4, APPROVED);
+    await loan(6, 7, PENDING);
+    await loan(8, 9, { status: 'returned', approvedAt: 0, returnedAt: 0 });
+
+    const actual = await bob.as.query(api.requests.bookedRanges, { toolId, asOf: today });
+    const expected = [
+      { startDate: day(-6), endDate: today },
+      { startDate: day(3), endDate: day(4) },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a loan due after today, should keep its own end date', async () => {
+    const { t, alice, bob, carol, toolId } = await setup();
+    await insertRequest(t, {
+      toolId,
+      owner: alice,
+      borrower: carol,
+      from: -1,
+      to: 2,
+      state: APPROVED,
+    });
+
+    const actual = await bob.as.query(api.requests.bookedRanges, { toolId, asOf: today });
+    const expected = [{ startDate: day(-1), endDate: day(2) }];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given more upcoming loans than the booking horizon allows, should cap the read', async () => {
+    const { t, alice, bob, carol, toolId } = await setup();
+    await Promise.all(
+      Array.from({ length: BOOKING_HORIZON_DAYS + 1 }, (_, index) =>
+        insertRequest(t, {
+          toolId,
+          owner: alice,
+          borrower: carol,
+          from: index + 1,
+          to: index + 1,
+          state: APPROVED,
+        }),
+      ),
+    );
+
+    const ranges = await bob.as.query(api.requests.bookedRanges, { toolId, asOf: today });
+    const actual = { count: ranges.length, first: ranges[0] };
+    const expected = {
+      count: BOOKING_HORIZON_DAYS,
+      first: { startDate: day(1), endDate: day(1) },
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test.each([
+    ['a removed tool', 'NOT_FOUND'],
+    ['a malformed date', 'INVALID_INPUT'],
+  ] as const)('given %s, should reject it with %s', async (label, expected) => {
+    const { alice, bob, toolId } = await setup();
+    if (label === 'a removed tool') await alice.as.mutation(api.tools.remove, { toolId });
+
+    const actual = await outcomeOf(
+      bob.as.query(api.requests.bookedRanges, {
+        toolId,
+        asOf: label === 'a malformed date' ? 'tomorrow' : today,
+      }),
+    );
+
+    expect(actual).toEqual(expected);
   });
 });

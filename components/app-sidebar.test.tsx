@@ -46,6 +46,8 @@ describe('AppSidebar', () => {
       { name: 'Dashboard', href: '/app', current: null },
       { name: 'Browse tools', href: '/app/tools', current: null },
       { name: 'My listings', href: '/app/listings', current: 'page' },
+      { name: 'My requests', href: '/app/requests', current: null },
+      { name: 'Incoming requests', href: '/app/incoming', current: null },
     ];
 
     expect(actual).toEqual(expected);

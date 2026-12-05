@@ -6,7 +6,7 @@ import { findAxeViolations } from '@/lib/axe.test-helpers';
 import type { ListState } from '@/features/lists/list-state';
 import { ToolGrid, type ListedTool } from './tool-grid';
 
-vi.mock('convex/react', () => ({ useMutation: () => vi.fn() }));
+vi.mock('convex/react', () => ({ useMutation: () => vi.fn(), useQuery: () => undefined }));
 
 afterEach(cleanup);
 
@@ -69,8 +69,8 @@ describe('ToolGrid', () => {
 
     const actual = screen.getAllByRole('listitem').map((item) => item.textContent);
     const expected = [
-      'Cordless drillPower tools · GoodTwo batteries included.AvailableLent by Alice',
-      'TentCamping · GoodTwo batteries included.OverdueLent by BobTrusted Lender',
+      'Cordless drillPower tools · GoodTwo batteries included.AvailableLent by AliceBorrow Cordless drill',
+      'TentCamping · GoodTwo batteries included.OverdueLent by BobTrusted LenderBorrow Tent',
       'LadderPower tools · GoodTwo batteries included.On loanYour listing',
     ];
 
@@ -85,6 +85,17 @@ describe('ToolGrid', () => {
       .map((button) => button.getAttribute('aria-label'))
       .filter((label) => label !== null);
     const expected = ['Edit Ladder', 'Remove Ladder'];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given tools, should offer Borrow only on neighbours’ listings', () => {
+    render(<ToolGrid state={READY} onLoadMore={noop} />);
+
+    const actual = screen
+      .getAllByRole('button', { name: /^Borrow/u })
+      .map((button) => button.textContent);
+    const expected = ['Borrow Cordless drill', 'Borrow Tent'];
 
     expect(actual).toEqual(expected);
   });

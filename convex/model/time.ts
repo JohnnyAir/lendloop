@@ -54,6 +54,16 @@ export const addDays = (date: IsoDate, days: number): IsoDate =>
 export const countLoanDays = ({ startDate, endDate }: DateRange): number =>
   Math.round((toUtcMs(endDate) - toUtcMs(startDate)) / DAY_MS) + 1;
 
+/** Both dates of a range, or null when either is not a valid `YYYY-MM-DD` date. */
+export const parseDateRange = ({
+  startDate,
+  endDate,
+}: Readonly<{ startDate: string; endDate: string }>): DateRange | null => {
+  const start = parseIsoDate(startDate);
+  const end = parseIsoDate(endDate);
+  return start === null || end === null ? null : { startDate: start, endDate: end };
+};
+
 /** Whole days from `from` to `to`; negative when `to` is earlier. */
 export const daysBetween = (from: IsoDate, to: IsoDate): number =>
   Math.round((toUtcMs(to) - toUtcMs(from)) / DAY_MS);

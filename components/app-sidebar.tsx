@@ -3,7 +3,14 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery } from 'convex/react';
-import { HammerIcon, LayoutDashboardIcon, PackageIcon, ShieldIcon } from 'lucide-react';
+import {
+  HammerIcon,
+  InboxIcon,
+  LayoutDashboardIcon,
+  PackageIcon,
+  SendIcon,
+  ShieldIcon,
+} from 'lucide-react';
 import { api } from '@/convex/_generated/api';
 import {
   Sidebar,
@@ -21,6 +28,8 @@ const APP_NAV = [
   { href: '/app', label: 'Dashboard', icon: LayoutDashboardIcon },
   { href: '/app/tools', label: 'Browse tools', icon: HammerIcon },
   { href: '/app/listings', label: 'My listings', icon: PackageIcon },
+  { href: '/app/requests', label: 'My requests', icon: SendIcon },
+  { href: '/app/incoming', label: 'Incoming requests', icon: InboxIcon },
 ] as const;
 
 /** Shown only to admins. Hiding it is a courtesy: every admin function checks the role. */

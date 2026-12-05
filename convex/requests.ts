@@ -7,6 +7,7 @@ import { categoryValidator, requestStateValidator } from './schema.ts';
 import { requireRequestParty } from './lib/auth.ts';
 import { userMutation, userQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
+import { requireIsoDate } from './lib/time.ts';
 import { firstNameOf } from './lib/users.ts';
 import { enforceRateLimit } from './lib/rateLimits.ts';
 import {
@@ -15,6 +16,7 @@ import {
   declineOverlapping,
   enqueueEvent,
   isRangeBooked,
+  listBookedRanges,
   requirePendingCapacity,
   toStoredRange,
 } from './lib/requests.ts';
@@ -188,6 +190,21 @@ export const listIncoming = userQuery({
       })),
     );
     return { ...result, page };
+  },
+});
+
+/**
+ * Signed in: the days a listed tool is booked from `asOf` on, so a borrower can pick free
+ * dates. Dates only, never who borrows.
+ */
+export const bookedRanges = userQuery({
+  args: { toolId: v.id('tools'), asOf: v.string() },
+  returns: v.array(v.object({ startDate: v.string(), endDate: v.string() })),
+  handler: async (ctx, args) => {
+    const asOf = requireIsoDate(args.asOf);
+    const tool = await ctx.db.get('tools', args.toolId);
+    if (tool?.listing.status !== 'listed') throw appError('NOT_FOUND');
+    return [...(await listBookedRanges(ctx, { toolId: tool._id, asOf }))];
   },
 });
 

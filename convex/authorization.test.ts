@@ -59,6 +59,7 @@ const sampleArgs = ({
   'requests:markReturned': { requestId },
   'requests:listMine': { paginationOpts: PAGE },
   'requests:listIncoming': { paginationOpts: PAGE },
+  'requests:bookedRanges': { toolId, asOf: '2027-01-10' },
   'admin:removeTool': { toolId },
   'admin:listLoans': { status: 'approved', asOf: '2027-01-10', paginationOpts: PAGE },
   'admin:listUsers': { paginationOpts: PAGE },
