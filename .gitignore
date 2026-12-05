@@ -9,8 +9,7 @@ coverage/
 *.tsbuildinfo
 
 # environment: only .env.example is committed
-.env
-.env.*
+.env*
 !.env.example
 
 # local tooling

@@ -19,8 +19,11 @@
     "quality:fast": "node scripts/quality/run-gates.ts fast",
     "quality:agent": "node scripts/quality/run-gates.ts agent",
     "build": "next build",
-    "dev": "next dev",
-    "start": "next start"
+    "dev": "convex dev --start \"next dev\"",
+    "start": "next start",
+    "dev:stack": "docker compose --env-file .env.local up -d --wait",
+    "dev:stack:down": "docker compose --env-file .env.local down",
+    "convex:admin-key": "docker compose --env-file .env.local exec convex-backend ./generate_admin_key.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -43,11 +46,15 @@
   "overrides": {
     "eslint-plugin-functional": {
       "deepmerge-ts": "^8.0.2"
+    },
+    "convex": {
+      "ws": "8.23.1"
     }
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "convex": "1.51.1",
     "geist": "1.9.2",
     "lucide-react": "1.88.0",
     "next": "16.5.0",

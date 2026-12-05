@@ -47,14 +47,17 @@ features/<name>/     feature UI, hooks and pure helpers, colocated tests (planne
 lib/                 framework-neutral helpers: `cn`, security headers
 proxy.ts             per-request nonce CSP (Clerk route protection planned)
 next.config.ts       static security headers
-convex/              (planned)
+convex/
+  _generated/        Convex codegen output, committed
+  env.ts             the only reader of Convex environment variables (fails closed)
   schema.ts          tables, indexes, validators
-  model/             pure domain rules (no Convex server imports, no clock)
-  lib/               ctx-bound helpers: authz wrappers, applyTransition, enqueueEvent
-  *.ts               thin public/internal functions
-  http.ts            signed HTTP endpoints for n8n
+  model/             pure domain rules (no Convex server imports, no clock) (planned)
+  lib/               ctx-bound helpers: authz wrappers, applyTransition, enqueueEvent (planned)
+  *.ts               thin public/internal functions (planned)
+  http.ts            signed HTTP endpoints for n8n (planned)
 n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)
 scripts/quality/     the quality:agent gate runner and guards
+docker-compose.yml   local stack: self-hosted Convex, dashboard, n8n, Mailpit
 ```
 
 Keep this table in step with the real layout, and update it in the same change;
