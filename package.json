@@ -1,0 +1,38 @@
+{
+  "name": "lendloop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "guard:secrets": "node scripts/quality/scan-secrets.ts",
+    "guard:n8n": "node scripts/quality/check-n8n-workflows.ts",
+    "audit": "npm audit --audit-level=high",
+    "quality:fast": "node scripts/quality/run-gates.ts fast",
+    "quality:agent": "node scripts/quality/run-gates.ts agent"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "eslint-plugin-functional": "^10.0.1",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript": "~6.0",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "eslint-plugin-functional": {
+      "deepmerge-ts": "^8.0.2"
+    }
+  }
+}

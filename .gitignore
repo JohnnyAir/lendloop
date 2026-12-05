@@ -1,0 +1,30 @@
+# dependencies
+node_modules/
+
+# build and test output
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+
+# environment: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# local tooling
+.DS_Store
+.eslintcache
+.claude/settings.local.json
+.claude/worktrees/
+
+# n8n local data: holds the encryption key and every stored credential
+.n8n/
+n8n/data/
+*.sqlite
+*.sqlite-*
+
+# key material
+*.pem
+*.key
