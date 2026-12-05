@@ -533,41 +533,68 @@ describe('signed-in list paging', () => {
 
 describe('availability with many started loans', () => {
   test.each([
-    ['eleven unreturned past loans and one today', 'approved', 'overdue'],
-    ['eleven returned past loans and one today', 'returned', 'on_loan'],
-  ] as const)('given %s, should still answer, with %s', async (_label, earlierStatus, expected) => {
-    const asOf = '2027-01-12';
-    const t = createTest();
-    const alice = await signIn(t, ALICE);
-    const bob = await signIn(t, BOB);
-    const toolId = await insertTool(t, { ownerId: alice.userId });
-    // Twelve back-to-back one-day loans from 2027-01-01; the last one is today.
-    await t.run((ctx) =>
-      Promise.all(
-        Array.from({ length: 12 }, (_, index) => {
-          const day = `2027-01-${String(index + 1).padStart(2, '0')}`;
-          return ctx.db.insert('borrowRequests', {
-            toolId,
-            ownerId: alice.userId,
-            borrowerId: bob.userId,
-            startDate: day,
-            endDate: day,
-            state:
-              index < 11 && earlierStatus === 'returned'
-                ? { status: 'returned', approvedAt: 0, returnedAt: 0 }
-                : { status: 'approved', approvedAt: 0 },
-          });
-        }),
-      ),
-    );
+    ['eleven unreturned past loans and one today', 'overdue', 'approved'],
+    ['eleven returned past loans and one today', 'on_loan', 'returned'],
+  ] as const)(
+    'given %s, should still answer, with %s',
+    async (_label, availability, earlierStatus) => {
+      const asOf = '2027-01-12';
+      const t = createTest();
+      const alice = await signIn(t, ALICE);
+      const bob = await signIn(t, BOB);
+      const toolId = await insertTool(t, { ownerId: alice.userId });
+      // Twelve back-to-back one-day loans from 2027-01-01; the last one is today.
+      await t.run((ctx) =>
+        Promise.all(
+          Array.from({ length: 12 }, (_, index) => {
+            const day = `2027-01-${String(index + 1).padStart(2, '0')}`;
+            return ctx.db.insert('borrowRequests', {
+              toolId,
+              ownerId: alice.userId,
+              borrowerId: bob.userId,
+              startDate: day,
+              endDate: day,
+              state:
+                index < 11 && earlierStatus === 'returned'
+                  ? { status: 'returned', approvedAt: 0, returnedAt: 0 }
+                  : { status: 'approved', approvedAt: 0 },
+            });
+          }),
+        ),
+      );
 
-    const [listed] = (await bob.as.query(api.tools.list, { asOf, paginationOpts: PAGE })).page;
+      const [listed] = (await bob.as.query(api.tools.list, { asOf, paginationOpts: PAGE })).page;
 
-    const actual = {
-      availability: listed?.availability,
-      publicCount: (await t.query(api.tools.listPublic, { asOf })).tools.length,
-    };
+      const actual = {
+        availability: listed?.availability,
+        publicCount: (await t.query(api.tools.listPublic, { asOf })).tools.length,
+      };
 
-    expect(actual).toEqual({ availability: expected, publicCount: 0 });
-  });
+      const expected = { availability, publicCount: 0 };
+
+      expect(actual).toEqual(expected);
+    },
+  );
+});
+
+describe('page size lower bound', () => {
+  test.each([0, -3, 0.5, Number.NaN])(
+    'given a page size of %s, should return a page of one',
+    async (numItems) => {
+      const t = createTest();
+      const alice = await signIn(t, ALICE);
+      await insertTool(t, { ownerId: alice.userId, name: 'First' });
+      await insertTool(t, { ownerId: alice.userId, name: 'Second' });
+
+      const { page } = await alice.as.query(api.tools.list, {
+        asOf: AS_OF,
+        paginationOpts: { numItems, cursor: null },
+      });
+
+      const actual = page.length;
+      const expected = 1;
+
+      expect(actual).toEqual(expected);
+    },
+  );
 });

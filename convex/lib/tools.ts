@@ -18,31 +18,29 @@ import { parseIsoDate, type IsoDate } from '../model/time.ts';
 const findEarliestStartedLoan = async (
   ctx: QueryCtx,
   { toolId, asOf }: Readonly<{ toolId: Id<'tools'>; asOf: IsoDate }>,
-): Promise<readonly DatedRequest[]> => {
+): Promise<DatedRequest | null> => {
   const loan = await ctx.db
     .query('borrowRequests')
     .withIndex('by_tool_status', (q) =>
       q.eq('toolId', toolId).eq('state.status', 'approved').lte('startDate', asOf),
     )
     .first();
-  if (loan === null) return [];
+  if (loan === null) return null;
   const start = parseIsoDate(loan.startDate);
   const end = parseIsoDate(loan.endDate);
   // Dates are validated on write; a row that fails here is corrupt and must not look free.
   if (start === null || end === null) throw new Error('Stored loan has an invalid date');
-  return [{ startDate: start, endDate: end, state: loan.state }];
+  return { startDate: start, endDate: end, state: loan.state };
 };
 
 /** The tool's availability on `asOf`. */
 export const toolAvailability = async (
   ctx: QueryCtx,
   { tool, asOf }: Readonly<{ tool: Doc<'tools'>; asOf: IsoDate }>,
-): Promise<Availability> =>
-  deriveAvailability({
-    listing: tool.listing,
-    requests: await findEarliestStartedLoan(ctx, { toolId: tool._id, asOf }),
-    asOf,
-  });
+): Promise<Availability> => {
+  const loan = await findEarliestStartedLoan(ctx, { toolId: tool._id, asOf });
+  return deriveAvailability({ listing: tool.listing, requests: loan === null ? [] : [loan], asOf });
+};
 
 /**
  * Soft-deletes a listing so loan history stays intact. An owner cannot remove a tool that is
