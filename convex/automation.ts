@@ -13,47 +13,52 @@ import {
   classifyResponse,
   DELIVERY_ERROR_CODES,
   failDelivery,
+  LEASE_MS,
   nextRetryDelay,
   type DeliveryErrorCode,
   type SendOutcome,
 } from './model/delivery.ts';
-import { buildNotificationPayload, type NotificationPayload } from './model/notifications.ts';
-import { selectRecipient } from './model/requests.ts';
+import {
+  buildNotificationPayload,
+  NOTIFICATION_TYPES,
+  type NotificationPayload,
+} from './model/notifications.ts';
+import { CANCEL_REASONS, DECLINE_REASONS, selectRecipient } from './model/requests.ts';
 import { SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from './model/signing.ts';
 
 /** How long one webhook call may take, including n8n sending the email before it replies. */
-export const WEBHOOK_TIMEOUT_MS = 30_000;
+const WEBHOOK_TIMEOUT_MS = 30_000;
+
+/** Mirrors `NotificationPayload` in model/notifications.ts. */
+const payloadValidator = v.object({
+  eventKey: v.string(),
+  type: literals(NOTIFICATION_TYPES),
+  reason: v.optional(literals([...DECLINE_REASONS, ...CANCEL_REASONS])),
+  recipient: v.object({ email: v.string(), firstName: v.string() }),
+  tool: v.object({ name: v.string() }),
+  dates: v.object({ start: v.string(), end: v.string() }),
+});
 
 const loadedValidator = v.union(
   v.object({ status: v.literal('finished') }),
   v.object({ status: v.literal('data_missing') }),
-  v.object({
-    status: v.literal('ready'),
-    payload: v.object({
-      eventKey: v.string(),
-      type: v.string(),
-      reason: v.optional(v.string()),
-      recipient: v.object({ email: v.string(), firstName: v.string() }),
-      tool: v.object({ name: v.string() }),
-      dates: v.object({ start: v.string(), end: v.string() }),
-    }),
-  }),
+  v.object({ status: v.literal('ready'), payload: payloadValidator }),
 );
 
-type Loaded =
-  | Exclude<Infer<typeof loadedValidator>, { status: 'ready' }>
-  | Readonly<{ status: 'ready'; payload: NotificationPayload }>;
+type Loaded = Infer<typeof loadedValidator>;
 
 /**
- * The payload for a queued or claimed notification. `finished` when it was delivered or Convex
- * gave up, and `data_missing` when a row it needs is gone, which the schema never allows.
+ * The payload for a queued or claimed notification. `finished` when it was delivered, Convex
+ * gave up, or the row is not a notification; `data_missing` when a row it needs is gone, which
+ * nothing in the app does (rows are never hard-deleted).
  */
 export const loadNotification = internalQuery({
   args: { eventId: v.id('automationEvents') },
   returns: loadedValidator,
   handler: async (ctx, { eventId }): Promise<Loaded> => {
     const row = await ctx.db.get('automationEvents', eventId);
-    if (row?.notice.kind !== 'request_notification') return { status: 'data_missing' };
+    if (row === null) return { status: 'data_missing' };
+    if (row.notice.kind !== 'request_notification') return { status: 'finished' };
     const { status } = row.delivery;
     if (status === 'delivered' || status === 'failed') return { status: 'finished' };
     const request = await ctx.db.get('borrowRequests', row.requestId);
@@ -109,14 +114,20 @@ export const recordFailure = internalMutation({
 
 type WebhookConfig = Readonly<{ url: URL; secret: string }>;
 
-/** The webhook URL and signing secret, or null when either is missing or invalid. */
-const readWebhookConfig = (): WebhookConfig | null => {
+type ConfigResult =
+  Readonly<{ status: 'ok'; config: WebhookConfig }> | Readonly<{ status: 'config_missing' }>;
+
+/** The webhook URL and signing secret, or `config_missing` when either is missing or invalid. */
+const readWebhookConfig = (): ConfigResult => {
   try {
-    return { url: readWebhookUrl(), secret: readSecret('N8N_WEBHOOK_SECRET') };
+    return {
+      status: 'ok',
+      config: { url: readWebhookUrl(), secret: readSecret('N8N_WEBHOOK_SECRET') },
+    };
   } catch (error) {
     // The message names the variable, never its value.
     console.error('Notification delivery is not configured:', String(error));
-    return null;
+    return { status: 'config_missing' };
   }
 };
 
@@ -151,7 +162,7 @@ const postNotification = async (
       signal: controller.signal,
     });
     // Only the status matters; the body is never read, so it cannot reach a log.
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return classifyResponse(response.status);
   } catch {
     return { kind: 'retryable', errorCode: 'network_error' };
@@ -161,9 +172,10 @@ const postNotification = async (
 };
 
 /**
- * Sends one notification to n8n. A 2xx means n8n sent it and completes the row itself;
- * a 429, 5xx or network error is retried with backoff (`nextRetryDelay`); anything else
- * fails at once. A missing webhook URL or secret fails closed with `config_missing`.
+ * Sends one notification to n8n. A 2xx means n8n sent it and completes the row itself; if it
+ * has not by the end of a lease, the row fails as `lease_expired`. A 429, 5xx or network error
+ * is retried with backoff (`nextRetryDelay`); anything else fails at once. A missing webhook
+ * URL or secret fails closed with `config_missing`.
  */
 export const deliver = internalAction({
   args: { eventId: v.id('automationEvents'), attempt: v.number() },
@@ -172,29 +184,36 @@ export const deliver = internalAction({
     const fail = (errorCode: DeliveryErrorCode) =>
       ctx.runMutation(internal.automation.recordFailure, { eventId, errorCode });
     const loaded: Loaded = await ctx.runQuery(internal.automation.loadNotification, { eventId });
-    switch (loaded.status) {
-      case 'finished':
-        return null;
-      case 'data_missing':
-        await fail('data_missing');
-        return null;
-      case 'ready':
-        break;
+    if (loaded.status === 'finished') return null;
+    if (loaded.status === 'data_missing') {
+      await fail('data_missing');
+      return null;
     }
     const config = readWebhookConfig();
-    if (config === null) {
+    if (config.status === 'config_missing') {
       await fail('config_missing');
       return null;
     }
-    const outcome = await postNotification(config, loaded.payload);
+    const outcome = await postNotification(config.config, loaded.payload);
     switch (outcome.kind) {
       case 'sent':
+        // n8n completes before it answers; this only catches an answer without a completion.
+        await ctx.scheduler.runAfter(LEASE_MS, internal.automation.recordFailure, {
+          eventId,
+          errorCode: 'lease_expired',
+        });
         return null;
       case 'permanent':
         await fail(outcome.errorCode);
         return null;
       case 'retryable': {
         const next = nextRetryDelay(attempt);
+        // Ids and codes only: never the payload, the URL or the response.
+        console.warn('Notification delivery attempt failed', {
+          eventId,
+          attempt,
+          errorCode: outcome.errorCode,
+        });
         if (next.action === 'give_up') {
           await fail(outcome.errorCode);
           return null;

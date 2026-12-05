@@ -1,11 +1,12 @@
 // @vitest-environment edge-runtime
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { api } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { enqueueEvent } from './lib/requests.ts';
 import { LEASE_MS, type Delivery } from './model/delivery.ts';
 import type { RequestEvent } from './model/requests.ts';
 import { verifyRequest } from './model/signing.ts';
-import { createTest } from './test.setup.ts';
+import { createIdentity, createTest } from './test.setup.ts';
 
 type Test = ReturnType<typeof createTest>;
 
@@ -167,14 +168,67 @@ describe('enqueueEvent', () => {
 });
 
 describe('automation.deliver', () => {
-  test('given a 200, should leave the event for n8n to complete', async () => {
-    stubWebhook([{ status: 200 }]);
+  test('given a 200, should leave the event for n8n to complete for one lease', async () => {
+    const calls = stubWebhook([{ status: 200 }]);
+    const { t, requestId } = await setup();
+    await enqueue(t, requestId, { status: 'approved' });
+    await advance(t, 1);
+    await advance(t, LEASE_MS - 1);
+
+    const actual = { calls: calls.length, delivery: await deliveryOf(t) };
+    const expected = { calls: 1, delivery: { status: 'queued', attempts: 0 } };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a 200 that n8n never completes, should record lease_expired after one lease', async () => {
+    const calls = stubWebhook([{ status: 200 }]);
     const { t, requestId } = await setup();
     await enqueue(t, requestId, { status: 'approved' });
     await runScheduled(t);
 
+    const actual = { calls: calls.length, ...outcomeOf(await deliveryOf(t)) };
+    const expected = { calls: 1, status: 'failed', errorCode: 'lease_expired' };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a 200 after n8n completed the event, should leave it delivered', async () => {
+    const { t, requestId } = await setup();
+    const completed: Delivery = { status: 'delivered', attempts: 1, deliveredAt: Date.now() };
+    stubWebhook([{ status: 200 }], () => setDelivery(t, completed));
+    await enqueue(t, requestId, { status: 'approved' });
+    await runScheduled(t);
+
     const actual = await deliveryOf(t);
-    const expected = { status: 'queued', attempts: 0 };
+    const expected = completed;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test.each([
+    [{ status: 'approved' }, 'request.approved', undefined],
+    [{ status: 'declined', reason: 'overlap' }, 'request.declined', 'overlap'],
+    [{ status: 'cancelled', reason: 'listing_removed' }, 'request.cancelled', 'listing_removed'],
+    [{ status: 'returned' }, 'request.returned', undefined],
+  ] as const)('given %j, should send it to the borrower only', async (event, type, reason) => {
+    const calls = stubWebhook([{ status: 200 }]);
+    const { t, requestId } = await setup();
+    await enqueue(t, requestId, event);
+    await advance(t, 1);
+
+    const actual = JSON.parse(calls[0]?.body ?? 'null') as unknown;
+    const expected = {
+      eventKey:
+        reason === undefined
+          ? `notify:${requestId}:${event.status}`
+          : `notify:${requestId}:${event.status}:${reason}`,
+      type,
+      ...(reason === undefined ? {} : { reason }),
+      recipient: { email: 'bob@example.com', firstName: 'Bob' },
+      tool: { name: 'Cordless drill' },
+      dates: { start: '2027-01-10', end: '2027-01-12' },
+    };
 
     expect(actual).toEqual(expected);
   });
@@ -183,7 +237,7 @@ describe('automation.deliver', () => {
     const calls = stubWebhook([{ status: 200 }]);
     const { t, requestId } = await setup();
     await enqueue(t, requestId, { status: 'pending' });
-    await runScheduled(t);
+    await advance(t, 1);
     const [call] = calls;
 
     const actual = {
@@ -212,12 +266,12 @@ describe('automation.deliver', () => {
     const calls = stubWebhook([{ status: 200 }]);
     const { t, requestId } = await setup();
     await enqueue(t, requestId, { status: 'declined', reason: 'owner' });
-    await runScheduled(t);
+    await advance(t, 1);
     const [call] = calls;
 
     const actual = await verifyRequest({
       secret: SECRET,
-      now: Date.now(),
+      now: call?.at ?? 0,
       headers: {
         timestamp: call?.headers['x-lendloop-timestamp'] ?? null,
         signature: call?.headers['x-lendloop-signature'] ?? null,
@@ -272,10 +326,12 @@ describe('automation.deliver', () => {
     const calls = stubWebhook([{ status: 429 }, { status: 200 }]);
     const { t, requestId } = await setup();
     await enqueue(t, requestId, { status: 'approved' });
-    await runScheduled(t);
+    await advance(t, 1);
+    await advance(t, 60_000);
+    await advance(t, LEASE_MS - 1);
 
-    const actual = { calls: calls.length, delivery: await deliveryOf(t) };
-    const expected = { calls: 2, delivery: { status: 'queued', attempts: 0 } };
+    const actual = { calls: calls.length, ...outcomeOf(await deliveryOf(t)) };
+    const expected = { calls: 2, status: 'queued', errorCode: undefined };
 
     expect(actual).toEqual(expected);
   });
@@ -418,6 +474,47 @@ describe('automation.deliver', () => {
 
     const actual = calls.length;
     const expected = 0;
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('request mutations', () => {
+  test('given a request that is then approved, should deliver one notification for each', async () => {
+    const calls = stubWebhook([{ status: 200 }]);
+    const t = createTest();
+    const alice = t.withIdentity(createIdentity());
+    const bob = t.withIdentity(
+      createIdentity({ subject: 'user_bob', givenName: 'Bob', email: 'bob@example.com' }),
+    );
+    await alice.mutation(api.users.ensureCurrent, {});
+    await bob.mutation(api.users.ensureCurrent, {});
+    const toolId = await alice.mutation(api.tools.create, {
+      name: 'Cordless drill',
+      category: 'power_tools',
+      condition: 'good',
+      description: 'Two batteries included.',
+    });
+    const requestId = await bob.mutation(api.requests.create, {
+      toolId,
+      startDate: '2027-01-10',
+      endDate: '2027-01-12',
+    });
+    await advance(t, 1);
+    await alice.mutation(api.requests.approve, { requestId });
+    await advance(t, 1);
+
+    const actual = calls.map(({ body }) => {
+      const { type, recipient } = JSON.parse(body) as Readonly<{
+        type: string;
+        recipient: Readonly<{ email: string }>;
+      }>;
+      return { type, to: recipient.email };
+    });
+    const expected = [
+      { type: 'request.created', to: 'alice@example.com' },
+      { type: 'request.approved', to: 'bob@example.com' },
+    ];
 
     expect(actual).toEqual(expected);
   });

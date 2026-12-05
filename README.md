@@ -156,15 +156,19 @@ Every request status change, and every new request, adds one row to the
 `notify:<requestId>:<status>[:<reason>]`, so a retried mutation never notifies
 twice. Once the mutation commits, `automation.deliver` POSTs a minimal payload
 (event key, type, reason, the recipient's email and first name, tool name and
-dates; no ids, notes or the other party's details) to `N8N_REQUEST_WEBHOOK_URL`.
+dates; no ids other than the event key, which contains the request id, and no
+notes or details of the other party) to `N8N_REQUEST_WEBHOOK_URL`.
 
 - n8n answers `200` only after it has sent the email and completed the event.
 - `429`, `5xx` and network errors are retried after 1, 5, 15 and 30 minutes, five
   attempts in all, then recorded as `failed`. Any other status, such as `401` on
   a bad signature, is recorded as `failed` at once. Redirects are not followed.
 - A missing or invalid webhook URL or secret fails closed as `config_missing`.
-- A row n8n holds a live claim on is never marked failed. If n8n does not
-  complete it before the 15-minute lease ends, it becomes `lease_expired`.
+- A row n8n holds a live claim on is never marked failed. If n8n has not
+  completed a row 15 minutes (one lease) after answering `200`, or after its
+  claim, the row becomes `lease_expired`, even when the last attempt failed
+  for another reason: the final state is that n8n never confirmed the send. A
+  later completion still moves it to `delivered`.
 - Error codes are stored; response bodies and personal data never are.
 
 Both directions sign with HMAC-SHA256 over

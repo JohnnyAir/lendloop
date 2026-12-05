@@ -36,7 +36,7 @@ const toBytes = (body: string | Uint8Array): Uint8Array =>
   typeof body === 'string' ? encoder.encode(body) : body;
 
 /** The exact bytes the HMAC covers. */
-export const signingInput = ({
+const signingInput = ({
   timestamp,
   method,
   path,

@@ -23,7 +23,7 @@ export type NotificationPayload = Readonly<{
   dates: Readonly<{ start: string; end: string }>;
 }>;
 
-const typeOf = (event: RequestEvent): NotificationType => {
+const toNotificationType = (event: RequestEvent): NotificationType => {
   switch (event.status) {
     case 'pending':
       return 'request.created';
@@ -49,13 +49,13 @@ export const buildNotificationPayload = ({
 }: Readonly<{
   eventKey: string;
   event: RequestEvent;
-  recipient: Readonly<{ email: string; firstName: string }>;
+  recipient: NotificationPayload['recipient'];
   toolName: string;
   startDate: string;
   endDate: string;
 }>): NotificationPayload => ({
   eventKey,
-  type: typeOf(event),
+  type: toNotificationType(event),
   ...('reason' in event ? { reason: event.reason } : {}),
   recipient: { email, firstName },
   tool: { name: toolName },

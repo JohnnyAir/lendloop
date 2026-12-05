@@ -56,7 +56,8 @@ convex/
   model/             pure domain rules (no Convex server imports, no clock)
   lib/               ctx-bound helpers: auth checks, function builders (functions.ts),
                      applyTransition and enqueueEvent (planned)
-  *.ts               thin public/internal functions, built only from lib/functions.ts
+  *.ts               thin functions: public ones built only from lib/functions.ts, internal
+                     ones from the generated internal builders
   automation.ts      outbox delivery: signs and POSTs request notifications to n8n, retries
   http.ts            signed HTTP endpoints for n8n (planned)
 n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)

@@ -135,6 +135,7 @@ describe('classifyResponse', () => {
     [499, { kind: 'permanent', errorCode: 'http_4xx' }],
     [302, { kind: 'permanent', errorCode: 'http_unexpected' }],
     [199, { kind: 'permanent', errorCode: 'http_unexpected' }],
+    [0, { kind: 'permanent', errorCode: 'http_unexpected' }],
   ])('given status %s, should return %j', (status, expected) => {
     const actual = classifyResponse(status);
 
