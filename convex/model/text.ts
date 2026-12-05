@@ -1,7 +1,7 @@
 // Control characters (C0, including CR and LF, DEL and C1), the Unicode line separators, and
-// bidi embedding, override and isolate marks. Rejecting them keeps user text from breaking out
+// bidi embedding, override, isolate and direction marks. Rejecting them keeps user text from breaking out
 // of a mail header or a log line, or displaying differently from what is stored.
-const CONTROL_CHARACTERS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
+const CONTROL_CHARACTERS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;
 
 /** True when the text has a control character, a line separator or a bidi control. */
 export const hasControlCharacters = (value: string): boolean => CONTROL_CHARACTERS.test(value);

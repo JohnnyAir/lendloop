@@ -158,6 +158,8 @@ export default tseslint.config(
           "MemberExpression[object.name='Date'][property.value='now']",
           "MemberExpression[object.name='performance'][property.name='now']",
           "MemberExpression[object.name='globalThis'][property.name='Date']",
+          "MemberExpression[object.name='globalThis'][property.value='Date']",
+          "VariableDeclarator[init.name='Date'] > ObjectPattern",
           "NewExpression[callee.name='Date'][arguments.length=0]",
         ].map((selector) => ({
           selector,
@@ -172,9 +174,9 @@ export default tseslint.config(
           ],
           patterns: [
             {
-              // Model files import only each other: parent paths reach generated code, the
-              // ctx-bound helpers in convex/lib and the Convex function modules.
-              group: ['../**', 'convex/server/*'],
+              // Model files import only each other: parent paths and the `@/` alias reach
+              // generated code, the ctx-bound helpers in convex/lib and the function modules.
+              group: ['../**', '@/**', '**/_generated/**', 'convex/server/*'],
               message: 'convex/model is pure: no Convex server code.',
             },
           ],

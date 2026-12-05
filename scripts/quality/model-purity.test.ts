@@ -48,6 +48,22 @@ describe('convex/model purity lint', () => {
       ['no-restricted-imports'],
     ],
     [
+      'generated server code through the @/ alias',
+      "import { query } from '@/convex/_generated/server';\nexport const builder = query;\n",
+      ['no-restricted-imports'],
+    ],
+    [
+      'convex/lib through the @/ alias',
+      "import { requireUser } from '@/convex/lib/auth';\nexport const check = requireUser;\n",
+      ['no-restricted-imports'],
+    ],
+    [
+      'Date.now destructured',
+      'const { now } = Date;\nexport const clock = now;\n',
+      ['no-restricted-syntax'],
+    ],
+    ["globalThis['Date']", "export const D = globalThis['Date'];\n", ['no-restricted-syntax']],
+    [
       'a sibling model module',
       "import { parseText } from './text.ts';\nexport const parse = parseText;\n",
       [],

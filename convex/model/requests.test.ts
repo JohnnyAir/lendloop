@@ -235,7 +235,7 @@ describe('effectiveEndDate', () => {
 
   test('given an unreturned overdue loan, should block a new range that starts today', () => {
     const actual = doRangesOverlap(
-      blockedRange({ loan: RANGES.endedYesterday, asOf: AS_OF }),
+      blockedRange({ range: RANGES.endedYesterday, asOf: AS_OF }),
       RANGES.startsToday,
     );
     const expected = true;
@@ -296,10 +296,19 @@ describe('deriveAvailability', () => {
   });
 });
 
+/** Fixtures whose approved, unreturned loan blocks the tool on AS_OF, written out by hand. */
+const BLOCKS_TODAY = new Set([
+  'endedYesterday',
+  'endsToday',
+  'startsToday',
+  'todayOnly',
+  'spansToday',
+]);
+
 describe('deriveAvailability and the approval overlap check', () => {
   test.each(Object.entries(RANGES))(
-    'given an approved loan %s, should be unavailable today exactly when it blocks today',
-    (_name, range) => {
+    'given an approved loan %s, should agree with the hand-written blocking days',
+    (name, range) => {
       const today = { startDate: AS_OF, endDate: AS_OF };
       const availability = deriveAvailability({
         listing: { status: 'listed' },
@@ -307,8 +316,14 @@ describe('deriveAvailability and the approval overlap check', () => {
         asOf: AS_OF,
       });
 
-      const actual = availability !== 'available';
-      const expected = doRangesOverlap(blockedRange({ loan: range, asOf: AS_OF }), today);
+      const actual = {
+        unavailable: availability !== 'available',
+        overlapsToday: doRangesOverlap(blockedRange({ range, asOf: AS_OF }), today),
+      };
+      const expected = {
+        unavailable: BLOCKS_TODAY.has(name),
+        overlapsToday: BLOCKS_TODAY.has(name),
+      };
 
       expect(actual).toEqual(expected);
     },
