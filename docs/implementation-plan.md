@@ -402,6 +402,13 @@ without a clock in the query. Choosing another date reveals only whether a
 named tool is free on that date, never who owns or borrows it. This is
 accepted.
 
+`listPublic` is anonymous, so its cost is bounded per call rather than per
+caller: one index range over the newest 300 listed tools, plus one small index
+read per tool for the loans that have started by `asOf` (at most one, since
+loans cannot overlap). Varying `asOf` defeats Convex's query cache, so a
+caller can repeat that bounded work; this is accepted and left to Convex's
+platform limits. Signed-in lists clamp their page size to 50.
+
 ## 6. Integration contracts
 
 All HTTP endpoints verify the signature over the raw body before they parse

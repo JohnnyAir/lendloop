@@ -1,5 +1,5 @@
 import type { Auth, UserIdentity } from 'convex/server';
-import type { Doc } from '../_generated/dataModel';
+import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
 
@@ -35,4 +35,17 @@ export const requireAdmin = async (ctx: QueryCtx): Promise<Doc<'users'>> => {
   const user = await requireUser(ctx);
   if (user.role !== 'admin') throw appError('FORBIDDEN');
   return user;
+};
+
+/**
+ * The tool if it is listed and the given user owns it. Anything else, including a tool that
+ * does not exist, is NOT_FOUND, so a caller cannot probe for other users' tools.
+ */
+export const requireToolOwner = async (
+  ctx: QueryCtx,
+  { toolId, userId }: Readonly<{ toolId: Id<'tools'>; userId: Id<'users'> }>,
+): Promise<Doc<'tools'>> => {
+  const tool = await ctx.db.get('tools', toolId);
+  if (tool?.ownerId !== userId || tool.listing.status !== 'listed') throw appError('NOT_FOUND');
+  return tool;
 };

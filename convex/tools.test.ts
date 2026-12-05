@@ -4,7 +4,8 @@ import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { addDays, toLocalDate, type IsoDate } from './model/time.ts';
 import { createIdentity, createTest, outcomeOf } from './test.setup.ts';
-import { PUBLIC_RESULTS_MAX, PUBLIC_SCAN_MAX } from './tools.ts';
+import type { Category } from './model/validators.ts';
+import { PAGE_SIZE_MAX, PUBLIC_RESULTS_MAX, PUBLIC_SCAN_MAX } from './tools.ts';
 
 type Test = ReturnType<typeof createTest>;
 
@@ -36,7 +37,7 @@ const insertTool = (
   }: Readonly<{
     ownerId: Id<'users'>;
     name?: string;
-    category?: 'power_tools' | 'garden';
+    category?: Category;
     removed?: boolean;
   }>,
 ) =>
@@ -133,7 +134,8 @@ describe('tools.listPublic', () => {
         ),
       );
       await Promise.all(
-        ids.slice(0, PUBLIC_SCAN_MAX).map((toolId) =>
+        // The scan reads the newest tools first, so the oldest one is never checked.
+        ids.slice(1).map((toolId) =>
           ctx.db.insert('borrowRequests', {
             toolId,
             ownerId: alice.userId,
@@ -250,7 +252,7 @@ describe('tools.listMine', () => {
     const t = createTest();
     const alice = await signIn(t, ALICE);
     const bob = await signIn(t, BOB);
-    await insertTool(t, { ownerId: alice.userId, name: 'Mine' });
+    const mine = await insertTool(t, { ownerId: alice.userId, name: 'Mine' });
     await insertTool(t, { ownerId: alice.userId, name: 'Mine, removed', removed: true });
     await insertTool(t, { ownerId: bob.userId, name: 'Not mine' });
 
@@ -259,8 +261,8 @@ describe('tools.listMine', () => {
       paginationOpts: PAGE,
     });
 
-    const actual = page.map(({ name }) => name);
-    const expected = ['Mine'];
+    const actual = page;
+    const expected = [{ ...TOOL, toolId: mine, name: 'Mine', availability: 'available' }];
 
     expect(actual).toEqual(expected);
   });
@@ -294,7 +296,7 @@ describe('tools.create', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given 20 tools in an hour, should refuse the 21st with RATE_LIMITED', async () => {
+  test('given 20 tools in an hour, should refuse the 21st with RATE_LIMITED but not limit other users', async () => {
     const t = createTest();
     const alice = await signIn(t, ALICE);
     const outcomes = await Array.from({ length: 21 }).reduce<Promise<readonly string[]>>(
@@ -451,6 +453,77 @@ describe('tools.remove', () => {
     });
 
     const actual = await outcomeOf(alice.as.mutation(api.tools.remove, { toolId }));
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('availability with many approved loans', () => {
+  test('given many later bookings made before a loan that is now in progress, should still see the loan', async () => {
+    const t = createTest();
+    const alice = await signIn(t, ALICE);
+    const bob = await signIn(t, BOB);
+    const toolId = await insertTool(t, { ownerId: alice.userId });
+    const today = toLocalDate(Date.now());
+    await t.run(async (ctx) => {
+      await Promise.all(
+        Array.from({ length: 60 }, (_, index) =>
+          ctx.db.insert('borrowRequests', {
+            toolId,
+            ownerId: alice.userId,
+            borrowerId: bob.userId,
+            startDate: addDays(today, 30 + index),
+            endDate: addDays(today, 30 + index),
+            state: { status: 'approved', approvedAt: 0 },
+          }),
+        ),
+      );
+    });
+    await insertApprovedLoan(t, {
+      toolId,
+      ownerId: alice.userId,
+      borrowerId: bob.userId,
+      startDate: addDays(today, -1),
+      endDate: addDays(today, 1),
+    });
+
+    const { page } = await bob.as.query(api.tools.list, { asOf: today, paginationOpts: PAGE });
+
+    const actual = {
+      availability: page.map(({ availability }) => availability),
+      remove: await outcomeOf(alice.as.mutation(api.tools.remove, { toolId })),
+    };
+    const expected = { availability: ['on_loan'], remove: 'LOAN_ACTIVE' };
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('signed-in list paging', () => {
+  test('given a page size over the maximum, should return at most the maximum, newest first', async () => {
+    const t = createTest();
+    const alice = await signIn(t, ALICE);
+    await t.run((ctx) =>
+      Promise.all(
+        Array.from({ length: PAGE_SIZE_MAX + 5 }, (_, index) =>
+          ctx.db.insert('tools', {
+            ...TOOL,
+            ownerId: alice.userId,
+            name: `Tool ${String(index)}`,
+            listing: { status: 'listed' },
+            updatedAt: 0,
+          }),
+        ),
+      ),
+    );
+
+    const { page } = await alice.as.query(api.tools.list, {
+      asOf: AS_OF,
+      paginationOpts: { numItems: 1000, cursor: null },
+    });
+
+    const actual = { size: page.length, first: page[0]?.name };
+    const expected = { size: 50, first: 'Tool 54' };
 
     expect(actual).toEqual(expected);
   });

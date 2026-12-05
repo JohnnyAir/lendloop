@@ -40,3 +40,8 @@ export const toProfile = ({ givenName, email, emailVerified }: IdentityClaims): 
   if (parsedEmail === null || emailVerified !== true) throw appError('EMAIL_UNVERIFIED');
   return { firstName: parseFirstName(givenName) ?? FALLBACK_FIRST_NAME, email: parsedEmail };
 };
+
+/** True when an admin has marked the user a Trusted Lender. */
+export const isTrustedLender = ({
+  trustedLender,
+}: Readonly<{ trustedLender?: unknown }>): boolean => trustedLender !== undefined;

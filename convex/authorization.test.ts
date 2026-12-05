@@ -23,7 +23,7 @@ const TOOL_FIELDS = {
   category: 'power_tools',
   condition: 'good',
   description: 'Cordless',
-};
+} as const;
 
 /** Valid arguments for each public function, so the auth check is reached. */
 const sampleArgs = ({ toolId }: Fixtures): Readonly<Record<string, Record<string, unknown>>> => ({
@@ -49,8 +49,6 @@ const createFixtures = async (): Promise<Fixtures> => ({
     return ctx.db.insert('tools', {
       ownerId,
       ...TOOL_FIELDS,
-      category: 'power_tools',
-      condition: 'good',
       listing: { status: 'listed' },
       updatedAt: 0,
     });

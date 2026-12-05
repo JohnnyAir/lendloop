@@ -4,11 +4,13 @@ import { appError } from '../model/errors.ts';
 
 const HOUR = 60 * 60 * 1000;
 
-const { rateLimit } = defineRateLimits({
+const RATE_LIMITS = {
   createTool: { kind: 'token bucket', rate: 20, period: HOUR, capacity: 20 },
-});
+} as const;
 
-export type RateLimitName = 'createTool';
+const { rateLimit } = defineRateLimits(RATE_LIMITS);
+
+type RateLimitName = keyof typeof RATE_LIMITS;
 
 /** Spends one unit of a per-key limit, or throws RATE_LIMITED without spending anything. */
 export const enforceRateLimit = async (

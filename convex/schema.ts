@@ -1,11 +1,11 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { rateLimitTables } from 'convex-helpers/server/rateLimit';
-import { CANCEL_REASONS, DECLINE_REASONS } from './model/requests.ts';
+import { CANCEL_REASONS, DECLINE_REASONS, REMOVAL_REASONS } from './model/requests.ts';
 import { CATEGORIES, CONDITIONS } from './model/validators.ts';
 
 /** A union validator of string literals, built from a constant list. */
-const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
+export const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
   v.union(...values.map((value) => v.literal(value)));
 
 export const roleValidator = v.union(v.literal('user'), v.literal('admin'));
@@ -18,7 +18,7 @@ export const listingValidator = v.union(
     status: v.literal('removed'),
     removedBy: v.id('users'),
     removedAt: v.number(),
-    reason: v.union(v.literal('owner_removed'), v.literal('admin_removed')),
+    reason: literals(REMOVAL_REASONS),
   }),
 );
 
@@ -62,6 +62,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index('by_owner_listing', ['ownerId', 'listing.status'])
+    // Newest first for the unfiltered views, so no category is starved by a bounded scan.
+    .index('by_listing', ['listing.status'])
     .index('by_listing_category', ['listing.status', 'category']),
   borrowRequests: defineTable({
     toolId: v.id('tools'),
@@ -74,7 +76,8 @@ export default defineSchema({
     note: v.optional(v.string()),
     state: requestStateValidator,
   })
-    .index('by_tool_status', ['toolId', 'state.status'])
+    // startDate lets availability read only the loans that have started.
+    .index('by_tool_status', ['toolId', 'state.status', 'startDate'])
     .index('by_borrower', ['borrowerId'])
     .index('by_owner', ['ownerId'])
     .index('by_status_end', ['state.status', 'endDate']),

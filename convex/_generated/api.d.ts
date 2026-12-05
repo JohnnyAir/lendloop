@@ -18,6 +18,7 @@ import type * as env from "../env.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
+import type * as lib_time from "../lib/time.js";
 import type * as lib_tools from "../lib/tools.js";
 import type * as model_delivery from "../model/delivery.js";
 import type * as model_errors from "../model/errors.js";
@@ -43,6 +44,7 @@ declare const fullApi: ApiFromModules<{
   "lib/auth": typeof lib_auth;
   "lib/functions": typeof lib_functions;
   "lib/rateLimits": typeof lib_rateLimits;
+  "lib/time": typeof lib_time;
   "lib/tools": typeof lib_tools;
   "model/delivery": typeof model_delivery;
   "model/errors": typeof model_errors;
