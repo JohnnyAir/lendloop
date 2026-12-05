@@ -184,10 +184,14 @@ export const deliver = internalAction({
     const fail = (errorCode: DeliveryErrorCode) =>
       ctx.runMutation(internal.automation.recordFailure, { eventId, errorCode });
     const loaded: Loaded = await ctx.runQuery(internal.automation.loadNotification, { eventId });
-    if (loaded.status === 'finished') return null;
-    if (loaded.status === 'data_missing') {
-      await fail('data_missing');
-      return null;
+    switch (loaded.status) {
+      case 'finished':
+        return null;
+      case 'data_missing':
+        await fail('data_missing');
+        return null;
+      case 'ready':
+        break;
     }
     const config = readWebhookConfig();
     if (config.status === 'config_missing') {

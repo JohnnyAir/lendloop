@@ -185,10 +185,19 @@ describe('automation.deliver', () => {
     const calls = stubWebhook([{ status: 200 }]);
     const { t, requestId } = await setup();
     await enqueue(t, requestId, { status: 'approved' });
-    await runScheduled(t);
+    await advance(t, 1);
+    await advance(t, LEASE_MS);
 
-    const actual = { calls: calls.length, ...outcomeOf(await deliveryOf(t)) };
-    const expected = { calls: 1, status: 'failed', errorCode: 'lease_expired' };
+    const actual = { calls: calls.length, delivery: await deliveryOf(t) };
+    const expected = {
+      calls: 1,
+      delivery: {
+        status: 'failed',
+        attempts: 0,
+        failedAt: (calls[0]?.at ?? 0) + LEASE_MS,
+        errorCode: 'lease_expired',
+      },
+    };
 
     expect(actual).toEqual(expected);
   });
