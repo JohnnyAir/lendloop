@@ -14,10 +14,13 @@ import type {
   FunctionReference,
 } from "convex/server";
 import type * as admin from "../admin.js";
+import type * as crons from "../crons.js";
 import type * as env from "../env.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_functions from "../lib/functions.js";
+import type * as lib_paging from "../lib/paging.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
+import type * as lib_requests from "../lib/requests.js";
 import type * as lib_time from "../lib/time.js";
 import type * as lib_tools from "../lib/tools.js";
 import type * as model_delivery from "../model/delivery.js";
@@ -27,6 +30,7 @@ import type * as model_text from "../model/text.js";
 import type * as model_time from "../model/time.js";
 import type * as model_users from "../model/users.js";
 import type * as model_validators from "../model/validators.js";
+import type * as requests from "../requests.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -40,10 +44,13 @@ import type * as users from "../users.js";
  */
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  crons: typeof crons;
   env: typeof env;
   "lib/auth": typeof lib_auth;
   "lib/functions": typeof lib_functions;
+  "lib/paging": typeof lib_paging;
   "lib/rateLimits": typeof lib_rateLimits;
+  "lib/requests": typeof lib_requests;
   "lib/time": typeof lib_time;
   "lib/tools": typeof lib_tools;
   "model/delivery": typeof model_delivery;
@@ -53,6 +60,7 @@ declare const fullApi: ApiFromModules<{
   "model/time": typeof model_time;
   "model/users": typeof model_users;
   "model/validators": typeof model_validators;
+  requests: typeof requests;
   tools: typeof tools;
   users: typeof users;
 }>;

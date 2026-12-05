@@ -99,6 +99,6 @@ with the summary block, nothing after it.
   `npm run quality:agent`, then re-run this skill. A follow-up review may be
   scoped to the fix delta plus affected callers; keep the IDs and mark each
   resolution with evidence.
-- After **three** rounds still not passing, stop and hand the open findings to
+- After **two** rounds still not passing, stop and hand the open findings to
   the user instead of looping.
 - Paste the summary block into the PR's "Quality gate" section.

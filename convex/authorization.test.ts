@@ -15,7 +15,7 @@ const PUBLIC_BY_DESIGN: ReadonlySet<string> = new Set<string>([
   'tools:listPublic',
 ]);
 
-type Fixtures = Readonly<{ toolId: Id<'tools'> }>;
+type Fixtures = Readonly<{ toolId: Id<'tools'>; requestId: Id<'borrowRequests'> }>;
 
 const PAGE = { numItems: 10, cursor: null };
 const TOOL_FIELDS = {
@@ -26,7 +26,10 @@ const TOOL_FIELDS = {
 } as const;
 
 /** Valid arguments for each public function, so the auth check is reached. */
-const sampleArgs = ({ toolId }: Fixtures): Readonly<Record<string, Record<string, unknown>>> => ({
+const sampleArgs = ({
+  toolId,
+  requestId,
+}: Fixtures): Readonly<Record<string, Record<string, unknown>>> => ({
   'users:ensureCurrent': {},
   'users:getCurrent': {},
   'tools:listPublic': { asOf: '2027-01-10' },
@@ -35,25 +38,40 @@ const sampleArgs = ({ toolId }: Fixtures): Readonly<Record<string, Record<string
   'tools:create': TOOL_FIELDS,
   'tools:update': { toolId, ...TOOL_FIELDS },
   'tools:remove': { toolId },
+  'requests:create': { toolId, startDate: '2027-01-10', endDate: '2027-01-11' },
+  'requests:approve': { requestId },
+  'requests:decline': { requestId },
+  'requests:cancel': { requestId },
+  'requests:markReturned': { requestId },
+  'requests:listMine': { paginationOpts: PAGE },
+  'requests:listIncoming': { paginationOpts: PAGE },
 });
 
-/** A real tool id, so id validators accept the sample arguments. */
-const createFixtures = async (): Promise<Fixtures> => ({
-  toolId: await createTest().run(async (ctx) => {
+/** A real tool and request, so id validators accept the sample arguments. */
+const createFixtures = (): Promise<Fixtures> =>
+  createTest().run(async (ctx) => {
     const ownerId = await ctx.db.insert('users', {
       tokenIdentifier: 'issuer|owner',
       firstName: 'Owner',
       email: 'owner@example.com',
       role: 'user',
     });
-    return ctx.db.insert('tools', {
+    const toolId = await ctx.db.insert('tools', {
       ownerId,
       ...TOOL_FIELDS,
       listing: { status: 'listed' },
       updatedAt: 0,
     });
-  }),
-});
+    const requestId = await ctx.db.insert('borrowRequests', {
+      toolId,
+      ownerId,
+      borrowerId: ownerId,
+      startDate: '2027-01-10',
+      endDate: '2027-01-11',
+      state: { status: 'pending' },
+    });
+    return { toolId, requestId };
+  });
 
 type RegisteredFunction = Readonly<{
   isPublic?: boolean;

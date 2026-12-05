@@ -212,8 +212,8 @@ Nothing is defined twice.
      `delivered`, because the send really happened.
    - **Request creation.** `requests.create` enqueues
      `notify:<requestId>:pending` (type `request.created`, sent to the owner)
-     through `enqueueEvent(ctx, { key, type, recipient })` in `convex/lib/`.
-     That helper both inserts the row and schedules `automation.deliver`, and
+     through `enqueueEvent(ctx, { requestId, event })` in `convex/lib/`.
+     That helper inserts the row (once per key) and, from T11, schedules `automation.deliver`, and
      `applyTransition` uses it too. Keys come from one pure
      `notificationKey({ requestId, status, reason })`, which leaves out an
      absent reason.
@@ -337,17 +337,23 @@ person who can confirm the tool is back.
 
 Indexes:
 
-- `by_tool_status` (`toolId`, `state.status`)
+- `by_tool_status` (`toolId`, `state.status`, `startDate`)
 - `by_borrower` (`borrowerId`)
 - `by_owner` (`ownerId`)
 - `by_status_end` (`state.status`, `endDate`), for the overdue scan
+- `by_status_start` (`state.status`, `startDate`), for the expiry cron
+- `by_borrower_tool_status` (`borrowerId`, `toolId`, `state.status`): one open request per borrower per tool (`DUPLICATE_REQUEST`)
+
+A request may start at most `BOOKING_HORIZON_DAYS` (90) ahead, and a tool may
+have at most `PENDING_PER_TOOL_MAX` (50) pending requests (`REQUEST_LIMIT`).
+Together they bound the rows an approval or a removal cascade touches.
 
 ### `automationEvents` (outbox and activity log)
 
 | Field            | Type                                                                                                                                                                                           | Notes                                                                                                 |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `requestId`      | `Id<'borrowRequests'>`                                                                                                                                                                         |                                                                                                       |
-| `kind`           | `'request_notification' \| 'overdue_reminder'`                                                                                                                                                 |                                                                                                       |
+| `notice`         | `{ kind: 'request_notification'; event }` (the status entered, with its reason) \| `{ kind: 'overdue_reminder'; date }`                                                                        | The payload builder derives the type, reason and recipient from `event`                               |
 | `idempotencyKey` | string                                                                                                                                                                                         | `notificationKey`: `notify:<requestId>:<status>[:<reason>]`, or `reminder:<requestId>:<date>`; unique |
 | `delivery`       | `{ status: 'queued'; attempts }`<br>`{ status: 'claimed'; attempts; leaseUntil }`<br>`{ status: 'delivered'; attempts; deliveredAt }`<br>`{ status: 'failed'; attempts; failedAt; errorCode }` | No error bodies and no PII                                                                            |
 
@@ -785,8 +791,8 @@ Acceptance criteria:
 - [ ] Of two overlapping approvals, the second fails. Approving a request
       whose start date was yesterday fails with `EXPIRED`; one that starts
       today is approved.
-- [ ] Creating a request enqueues exactly one event, addressed to the owner,
-      and schedules its delivery.
+- [ ] Creating a request enqueues exactly one event, addressed to the owner.
+      Scheduling its delivery comes with `automation.deliver` in T11.
 - [ ] Approving a request declines the overlapping pending requests
       (`overlap`) and leaves non-overlapping ones pending.
 - [ ] Owner removal and admin removal produce the same cascade: pending

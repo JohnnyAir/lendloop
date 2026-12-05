@@ -6,6 +6,7 @@ const HOUR = 60 * 60 * 1000;
 
 const RATE_LIMITS = {
   createTool: { kind: 'token bucket', rate: 20, period: HOUR, capacity: 20 },
+  createRequest: { kind: 'token bucket', rate: 10, period: HOUR, capacity: 10 },
 } as const;
 
 const { rateLimit } = defineRateLimits(RATE_LIMITS);

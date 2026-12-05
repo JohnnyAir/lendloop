@@ -2,6 +2,7 @@ import type { Auth, UserIdentity } from 'convex/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
+import type { Party } from '../model/requests.ts';
 
 /** The verified identity of the caller, or UNAUTHENTICATED. */
 export const requireIdentity = async (ctx: Readonly<{ auth: Auth }>): Promise<UserIdentity> => {
@@ -48,4 +49,25 @@ export const requireToolOwner = async (
   const tool = await ctx.db.get('tools', toolId);
   if (tool?.ownerId !== userId || tool.listing.status !== 'listed') throw appError('NOT_FOUND');
   return tool;
+};
+
+/**
+ * The request if the given user is the named party to it. Someone who is not a party gets
+ * NOT_FOUND, so requests cannot be probed; the other party gets FORBIDDEN.
+ */
+export const requireRequestParty = async (
+  ctx: QueryCtx,
+  {
+    requestId,
+    userId,
+    party,
+  }: Readonly<{ requestId: Id<'borrowRequests'>; userId: Id<'users'>; party: Party }>,
+): Promise<Doc<'borrowRequests'>> => {
+  const request = await ctx.db.get('borrowRequests', requestId);
+  if (request === null || (request.ownerId !== userId && request.borrowerId !== userId)) {
+    throw appError('NOT_FOUND');
+  }
+  const partyId = party === 'owner' ? request.ownerId : request.borrowerId;
+  if (partyId !== userId) throw appError('FORBIDDEN');
+  return request;
 };

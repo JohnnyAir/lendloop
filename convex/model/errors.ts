@@ -10,6 +10,10 @@ export const ERROR_CODES = [
   'CONFLICT',
   'RATE_LIMITED',
   'LOAN_ACTIVE',
+  'EXPIRED',
+  'UNAVAILABLE',
+  'REQUEST_LIMIT',
+  'DUPLICATE_REQUEST',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
