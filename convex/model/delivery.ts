@@ -62,7 +62,7 @@ const claim = (attempts: number, now: number): Delivery => ({
   leaseUntil: now + LEASE_MS,
 });
 
-export type DeliveredDelivery = Extract<Delivery, { status: 'delivered' }>;
+type DeliveredDelivery = Extract<Delivery, { status: 'delivered' }>;
 
 export type CompleteResult =
   | Readonly<{ outcome: 'delivered' | 'already_delivered'; delivery: DeliveredDelivery }>

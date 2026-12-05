@@ -62,5 +62,16 @@ export const signedHttpAction = <T>({
     if (!signed.ok) return signed.response;
     if (!(await allow(ctx))) return errorResponse(429);
     const input = parse(signed.body);
-    return input === null ? errorResponse(400) : handle(ctx, input);
+    if (input === null) return errorResponse(400);
+    try {
+      return await handle(ctx, input);
+    } catch (error) {
+      // n8n gets the same generic answer as every other failure; the cause is logged here. Our
+      // errors carry fixed text, never a body or personal data.
+      console.error('n8n endpoint failed', {
+        path: new URL(request.url).pathname,
+        error: String(error),
+      });
+      return errorResponse(500);
+    }
   });

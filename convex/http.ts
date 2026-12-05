@@ -5,7 +5,7 @@
 import { httpRouter } from 'convex/server';
 import { internal } from './_generated/api';
 import { signedHttpAction, type HttpCtx } from './lib/functions.ts';
-import type { N8N_RATE_LIMITS } from './n8n.ts';
+import type { N8N_RATE_LIMITS } from './lib/rateLimits.ts';
 import { errorResponse, jsonResponse } from './lib/webhooks.ts';
 import { toLocalDate } from './model/time.ts';
 import {
@@ -68,7 +68,7 @@ const workflowFailures = signedHttpAction({
   parse: parseWorkflowFailureBody,
   handle: async (ctx, report) => {
     const result = await ctx.runMutation(internal.n8n.recordWorkflowFailure, report);
-    return result === 'conflict'
+    return result.status === 'conflict'
       ? errorResponse(409)
       : jsonResponse(200, { executionId: report.executionId, status: 'recorded' });
   },

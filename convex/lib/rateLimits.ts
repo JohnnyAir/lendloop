@@ -17,7 +17,15 @@ const RATE_LIMITS = {
 
 const { rateLimit } = defineRateLimits(RATE_LIMITS);
 
-export type RateLimitName = keyof typeof RATE_LIMITS;
+type RateLimitName = keyof typeof RATE_LIMITS;
+
+/** The per-endpoint limits of the signed n8n endpoints. */
+export const N8N_RATE_LIMITS = [
+  'n8nClaim',
+  'n8nComplete',
+  'n8nOverdueLoans',
+  'n8nWorkflowFailures',
+] as const satisfies readonly RateLimitName[];
 
 /** Spends one unit of a per-key limit, or throws RATE_LIMITED without spending anything. */
 export const enforceRateLimit = async (

@@ -22,7 +22,7 @@ const ERROR_BODIES = {
   500: 'server_error',
 } as const;
 
-export type ErrorStatus = keyof typeof ERROR_BODIES;
+type ErrorStatus = keyof typeof ERROR_BODIES;
 
 /** A JSON response with `no-store`, so nothing between n8n and Convex caches it. */
 export const jsonResponse = (status: number, body: unknown): Response =>
@@ -35,8 +35,7 @@ export const jsonResponse = (status: number, body: unknown): Response =>
 export const errorResponse = (status: ErrorStatus): Response =>
   jsonResponse(status, { error: ERROR_BODIES[status] });
 
-type Rejection =
-  'query_string' | 'too_large' | 'config_missing' | VerifyFailure | 'invalid_utf8' | 'invalid_json';
+type Rejection = 'query_string' | 'too_large' | 'config_missing' | VerifyFailure | 'invalid_json';
 
 const REJECTION_STATUS: Readonly<Record<Rejection, ErrorStatus>> = {
   query_string: 400,
@@ -47,11 +46,10 @@ const REJECTION_STATUS: Readonly<Record<Rejection, ErrorStatus>> = {
   stale_timestamp: 401,
   malformed_signature: 401,
   mismatch: 401,
-  invalid_utf8: 400,
   invalid_json: 400,
 };
 
-export type SignedBody =
+type SignedBody =
   Readonly<{ ok: true; body: unknown }> | Readonly<{ ok: false; response: Response }>;
 
 const reject = (path: string, reason: Rejection): SignedBody => {
@@ -69,17 +67,39 @@ const readWebhookSecret = (): string | null => {
   }
 };
 
-const decodeJson = (bytes: Uint8Array): Readonly<{ ok: true; value: unknown }> | Rejection => {
+const decodeJson = (bytes: Uint8Array): Readonly<{ ok: true; value: unknown }> | 'invalid_json' => {
   try {
+    // `fatal` rejects invalid UTF-8 rather than replacing it.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    try {
-      return { ok: true, value: JSON.parse(text) as unknown };
-    } catch {
-      return 'invalid_json';
-    }
+    return { ok: true, value: JSON.parse(text) as unknown };
   } catch {
-    return 'invalid_utf8';
+    return 'invalid_json';
   }
+};
+
+/**
+ * The body's bytes, or null once more than `limit` arrive. Reads the stream itself, so a body
+ * with no or a false Content-Length is never held in memory past the limit.
+ */
+const readBounded = async (
+  body: ReadableStream<Uint8Array> | null,
+  limit: number,
+): Promise<Uint8Array | null> => {
+  if (body === null) return new Uint8Array();
+  const reader = body.getReader();
+  const readFrom = async (
+    chunks: readonly Uint8Array[],
+    size: number,
+  ): Promise<Uint8Array | null> => {
+    const { done, value } = await reader.read();
+    if (done) return new Uint8Array(chunks.flatMap((chunk) => [...chunk]));
+    if (size + value.length > limit) {
+      await reader.cancel();
+      return null;
+    }
+    return readFrom([...chunks, value], size + value.length);
+  };
+  return readFrom([], 0);
 };
 
 /**
@@ -89,12 +109,13 @@ const decodeJson = (bytes: Uint8Array): Readonly<{ ok: true; value: unknown }> |
 export const readSignedBody = async (request: Request, now: number): Promise<SignedBody> => {
   const url = new URL(request.url);
   const path = url.pathname;
-  // Every input is in the signed body, so a query string is never legitimate.
-  if (url.search !== '') return reject(path, 'query_string');
+  // Every input is in the signed body, so a query string, even an empty one, is never legitimate.
+  if (request.url.includes('?')) return reject(path, 'query_string');
   const declaredLength = Number(request.headers.get('Content-Length') ?? '0');
-  if (declaredLength > MAX_BODY_BYTES) return reject(path, 'too_large');
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.length > MAX_BODY_BYTES) return reject(path, 'too_large');
+  // NaN (a malformed header) fails `<=`, so it is treated as too large.
+  if (!(declaredLength <= MAX_BODY_BYTES)) return reject(path, 'too_large');
+  const bytes = await readBounded(request.body, MAX_BODY_BYTES);
+  if (bytes === null) return reject(path, 'too_large');
   const secret = readWebhookSecret();
   if (secret === null) return reject(path, 'config_missing');
   const verified = await verifyRequest({

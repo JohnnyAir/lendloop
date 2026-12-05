@@ -5,23 +5,16 @@
 import { v, type Infer } from 'convex/values';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
-import { tryRateLimit } from './lib/rateLimits.ts';
+import { N8N_RATE_LIMITS, tryRateLimit } from './lib/rateLimits.ts';
 import { toStoredRange } from './lib/requests.ts';
 import { literals } from './schema.ts';
-import { claimDelivery, completeDelivery, LEASE_MS } from './model/delivery.ts';
+import { claimDelivery, completeDelivery } from './model/delivery.ts';
 import { isOverdue, reminderKey } from './model/requests.ts';
 import { daysBetween, parseIsoDate, toLocalDate } from './model/time.ts';
 import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
 
 /** Overdue loans per page of the overdue list. */
-export const OVERDUE_PAGE_SIZE = 100;
-
-export const N8N_RATE_LIMITS = [
-  'n8nClaim',
-  'n8nComplete',
-  'n8nOverdueLoans',
-  'n8nWorkflowFailures',
-] as const;
+const OVERDUE_PAGE_SIZE = 100;
 
 /** Spends one unit of an endpoint's limit; false when it is used up. */
 export const spendRateLimit = internalMutation({
@@ -86,11 +79,14 @@ export const claim = internalMutation({
     if (!isOverdue({ request: loan, asOf })) return { status: 'ok', decision: 'skip', eventKey };
     const row = await findByKey(ctx, eventKey);
     if (row !== null) return claimRow(ctx, { row, now });
+    // The first claim of the day creates the reminder's row, already claimed by this run.
+    const first = claimDelivery({ status: 'queued', attempts: 0 }, { now });
+    if (first.decision !== 'proceed') throw new Error('A new delivery is always claimable');
     await ctx.db.insert('automationEvents', {
       requestId: request._id,
       idempotencyKey: eventKey,
       notice: { kind: 'overdue_reminder', date: asOf },
-      delivery: { status: 'claimed', attempts: 1, leaseUntil: now + LEASE_MS },
+      delivery: first.delivery,
     });
     return { status: 'ok', decision: 'proceed', eventKey };
   },
@@ -115,15 +111,11 @@ export const complete = internalMutation({
     const row = await findByKey(ctx, eventKey);
     if (row === null) return { status: 'not_found' };
     const result = completeDelivery(row.delivery, { now: Date.now() });
-    switch (result.outcome) {
-      case 'not_claimed':
-        return { status: 'not_claimed' };
-      case 'delivered':
-        await ctx.db.patch('automationEvents', row._id, { delivery: result.delivery });
-        return { status: 'delivered', eventKey, deliveredAt: result.delivery.deliveredAt };
-      case 'already_delivered':
-        return { status: 'delivered', eventKey, deliveredAt: result.delivery.deliveredAt };
+    if (result.outcome === 'not_claimed') return { status: 'not_claimed' };
+    if (result.outcome === 'delivered') {
+      await ctx.db.patch('automationEvents', row._id, { delivery: result.delivery });
     }
+    return { status: 'delivered', eventKey, deliveredAt: result.delivery.deliveredAt };
   },
 });
 
@@ -199,7 +191,9 @@ const failureArgs = {
  */
 export const recordWorkflowFailure = internalMutation({
   args: failureArgs,
-  returns: v.union(v.literal('recorded'), v.literal('duplicate'), v.literal('conflict')),
+  returns: v.object({
+    status: v.union(v.literal('recorded'), v.literal('duplicate'), v.literal('conflict')),
+  }),
   handler: async (ctx, report) => {
     const existing = await ctx.db
       .query('workflowFailures')
@@ -207,12 +201,12 @@ export const recordWorkflowFailure = internalMutation({
       .unique();
     if (existing === null) {
       await ctx.db.insert('workflowFailures', { ...report, occurredAt: Date.now() });
-      return 'recorded';
+      return { status: 'recorded' } as const;
     }
     const same =
       existing.workflowName === report.workflowName &&
       existing.failedNode === report.failedNode &&
       existing.errorCode === report.errorCode;
-    return same ? 'duplicate' : 'conflict';
+    return { status: same ? 'duplicate' : 'conflict' } as const;
   },
 });

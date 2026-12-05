@@ -19,8 +19,8 @@ export const WORKFLOW_ERROR_CODES = [
 
 export type WorkflowErrorCode = (typeof WORKFLOW_ERROR_CODES)[number];
 
-export const EXECUTION_ID_MAX = 64;
-export const WORKFLOW_TEXT_MAX = 128;
+const EXECUTION_ID_MAX = 64;
+const WORKFLOW_TEXT_MAX = 128;
 const EVENT_KEY_MAX = 200;
 const REQUEST_ID_MAX = 64;
 const CURSOR_MAX = 1024;

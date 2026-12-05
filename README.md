@@ -203,9 +203,17 @@ signed JSON body, at `https://<deployment>.convex.site` (locally
 - Rate limits count only signed calls, per endpoint: claim and complete 1,000
   a minute, the others 60 a minute (`429` beyond that). Forged traffic cannot
   use them up.
+  Forged traffic itself is not rate limited: it is rejected after one bounded
+  read and one HMAC, and anything beyond that is left to the platform's limits.
+- Any other failure inside an endpoint answers a generic `500` and is logged
+  in Convex, so the n8n error workflow sees a failed run.
+- Use two different random values for `CONVEX_WEBHOOK_SECRET` and
+  `N8N_WEBHOOK_SECRET`, so a leak of one does not expose the other direction.
 - A reminder's key is derived on the server as
   `reminder:<requestId>:<today>`, so a second run on the same day gets `skip`
-  once the first one completed. A loan due today is not overdue.
+  once the first one completed. A loan due today is not overdue. The list is
+  read for the current day on each page, so schedule the daily run well away
+  from midnight.
 - Completing an event twice returns the same record. An event no run claimed
   cannot be completed (`409`).
 - `errorCode` must be one of `SMTP_FAILED`, `CONVEX_HTTP_FAILED`,

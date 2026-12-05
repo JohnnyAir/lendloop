@@ -29,6 +29,7 @@ type SendOptions = Readonly<{
   query?: string;
   headers?: Readonly<Record<string, string>>;
   rawBody?: string;
+  signedBody?: string;
   unsigned?: boolean;
 }>;
 
@@ -45,6 +46,7 @@ const send = async (
     query = '',
     headers = {},
     rawBody = JSON.stringify(body),
+    signedBody = rawBody,
     unsigned = false,
   }: SendOptions = {},
 ) => {
@@ -53,7 +55,7 @@ const send = async (
     now,
     method: signedMethod,
     path: signedPath,
-    body: rawBody,
+    body: signedBody,
   });
   const response = await t.fetch(`${path}${query}`, {
     method: 'POST',
@@ -244,6 +246,68 @@ describe('signature checks on every endpoint', () => {
     },
   );
 
+  test('given a body changed after signing, should answer 401', async () => {
+    const { t } = await setup();
+
+    const actual = await send(t, OVERDUE, null, {
+      signedBody: '{"cursor":null}',
+      rawBody: '{"cursor":"x"}',
+    });
+    const expected = UNAUTHORIZED;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a signed body with unusual whitespace, should verify the exact bytes and accept it', async () => {
+    const { t } = await setup();
+
+    const actual = await send(t, OVERDUE, null, { rawBody: '{ "cursor" :  null }' });
+    const expected = { status: 200, body: { asOf: today, loans: [], nextCursor: null } };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an empty query string, should answer 400', async () => {
+    const { t } = await setup();
+
+    const actual = await send(t, OVERDUE, { cursor: null }, { query: '?' });
+    const expected = { status: 400, body: { error: 'invalid_request' } };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a streamed body over the size limit with no length, should answer 413', async () => {
+    const { t } = await setup();
+    const chunk = new TextEncoder().encode('x'.repeat(4096));
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        Array.from({ length: 5 }).forEach(() => {
+          controller.enqueue(chunk);
+        });
+        controller.close();
+      },
+    });
+
+    const response = await t.fetch(OVERDUE, {
+      method: 'POST',
+      body: stream,
+      duplex: 'half',
+    } as RequestInit);
+    const actual = { status: response.status, body: (await response.json()) as unknown };
+    const expected = { status: 413, body: { error: 'too_large' } };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a signed but invalid cursor, should answer a generic 500', async () => {
+    const { t } = await setup();
+
+    const actual = await send(t, OVERDUE, { cursor: 'not-a-cursor' });
+    const expected = { status: 500, body: { error: 'server_error' } };
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given a body over the size limit, should answer 413', async () => {
     const { t } = await setup();
     const body = { cursor: 'x'.repeat(MAX_BODY_BYTES) };
@@ -291,6 +355,26 @@ describe('rate limits', () => {
     const statuses = await sendMany(61, () => send(t, OVERDUE, { cursor: null }));
     const actual = { ok: statuses.filter((s) => s === 200).length, last: statuses.at(-1) };
     const expected = { ok: 60, last: 429 };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a used-up overdue bucket, should still answer claims from their own bucket', async () => {
+    const { t } = await setup();
+    await sendMany(61, () => send(t, OVERDUE, { cursor: null }));
+
+    const actual = (await send(t, CLAIM, NOTIFICATION_CLAIM)).status;
+    const expected = 404;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given 61 failure reports in a minute, should refuse the 61st with 429', async () => {
+    const { t } = await setup();
+
+    const statuses = await sendMany(61, () => send(t, FAILURES, FAILURE));
+    const actual = statuses.at(-1);
+    const expected = 429;
 
     expect(actual).toEqual(expected);
   });
@@ -378,16 +462,21 @@ describe('POST /n8n/deliveries/complete', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a completion sent twice, should answer the same record and keep one row', async () => {
+  test('given an event already delivered, should answer the stored record and change nothing', async () => {
     const seeded = await setup();
-    await insertEvent(seeded, {
-      delivery: { status: 'claimed', attempts: 1, leaseUntil: NOW + LEASE_MS },
-    });
+    const delivery: Delivery = { status: 'delivered', attempts: 1, deliveredAt: 1_000 };
+    await insertEvent(seeded, { delivery });
 
-    const first = await send(seeded.t, COMPLETE, COMPLETION);
-    const second = await send(seeded.t, COMPLETE, COMPLETION);
-    const actual = { same: first.body, rows: (await readEvents(seeded.t)).length };
-    const expected = { same: second.body, rows: 1 };
+    const response = await send(seeded.t, COMPLETE, COMPLETION);
+    const events = await readEvents(seeded.t);
+    const actual = { response, deliveries: events.map((event) => event.delivery) };
+    const expected = {
+      response: {
+        status: 200,
+        body: { eventKey: 'notify:x:approved', status: 'delivered', deliveredAt: 1_000 },
+      },
+      deliveries: [delivery],
+    };
 
     expect(actual).toEqual(expected);
   });
@@ -567,6 +656,46 @@ describe('POST /n8n/overdue-loans', () => {
   });
 });
 
+describe('POST /n8n/overdue-loans with reminders already sent', () => {
+  test('given a first page whose reminders were all delivered, should return it empty with a cursor to the rest', async () => {
+    const seeded = await setup();
+    const loanIds = await Promise.all(
+      Array.from({ length: 101 }, (_, index) =>
+        insertLoan(seeded, { from: -200 + index, to: -110 + index }),
+      ),
+    );
+    await seeded.t.run(async (ctx) => {
+      await Promise.all(
+        loanIds.slice(0, 100).map((requestId) =>
+          ctx.db.insert('automationEvents', {
+            requestId,
+            idempotencyKey: `reminder:${requestId}:${today}`,
+            notice: { kind: 'overdue_reminder', date: today },
+            delivery: { status: 'delivered', attempts: 1, deliveredAt: 1 },
+          }),
+        ),
+      );
+    });
+
+    const first = (await send(seeded.t, OVERDUE, { cursor: null })).body as Readonly<{
+      loans: readonly Readonly<{ requestId: string }>[];
+      nextCursor: string | null;
+    }>;
+    const second = (await send(seeded.t, OVERDUE, { cursor: first.nextCursor })).body as Readonly<{
+      loans: readonly Readonly<{ requestId: string }>[];
+      nextCursor: string | null;
+    }>;
+    const actual = {
+      first: first.loans.length,
+      hasCursor: first.nextCursor !== null,
+      second: second.loans.map(({ requestId }) => requestId),
+    };
+    const expected = { first: 0, hasCursor: true, second: [loanIds[100]] };
+
+    expect(actual).toEqual(expected);
+  });
+});
+
 describe('POST /n8n/workflow-failures', () => {
   test('given a failure reported twice, should keep one record', async () => {
     const { t } = await setup();
@@ -594,15 +723,24 @@ describe('POST /n8n/workflow-failures', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a reused execution id with a different body, should answer 409', async () => {
-    const { t } = await setup();
-    await send(t, FAILURES, FAILURE);
+  test.each([
+    ['workflow name', { workflowName: 'overdue-reminders' }],
+    ['failed node', { failedNode: 'Claim' }],
+    ['error code', { errorCode: 'UNKNOWN' }],
+  ])(
+    'given a reused execution id with another %s, should answer 409 and keep the first record',
+    async (_label, change) => {
+      const { t } = await setup();
+      await send(t, FAILURES, FAILURE);
+      const before = await readFailures(t);
 
-    const actual = await send(t, FAILURES, { ...FAILURE, failedNode: 'Claim' });
-    const expected = { status: 409, body: { error: 'conflict' } };
+      const response = await send(t, FAILURES, { ...FAILURE, ...change });
+      const actual = { response, records: await readFailures(t) };
+      const expected = { response: { status: 409, body: { error: 'conflict' } }, records: before };
 
-    expect(actual).toEqual(expected);
-  });
+      expect(actual).toEqual(expected);
+    },
+  );
 
   test.each([
     ['an unknown error code', { ...FAILURE, errorCode: 'BOOM' }],
