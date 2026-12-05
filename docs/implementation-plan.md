@@ -138,9 +138,11 @@ Nothing is defined twice.
    - `on_loan`: an approved, unreturned loan has `startDate <= asOf`.
    - `available`: otherwise.
 
-   An unreturned loan blocks its tool until it is returned. Approval checks
-   overlap against each approved, unreturned loan's effective end, which is
-   `max(endDate, today)`. Approving a request also auto-declines the pending
+   An unreturned loan blocks its tool until it is returned. One helper,
+   `effectiveEndDate({ loan, asOf })`, returns `max(endDate, asOf)`, and both
+   `deriveAvailability` and the approval overlap check use it. `isOverdue`
+   is the only definition of overdue. Approving a request whose start date has
+   passed fails with `EXPIRED`. Approving a request also auto-declines the pending
    requests that overlap it, in the same transaction.
 
 6. **Listing removal.** One helper,
@@ -158,7 +160,7 @@ Nothing is defined twice.
    checks the pure `transition()` table, patches the row and enqueues one
    notification event. User actions, auto-decline, removal cascades and the
    expiry cron all use it, so no status change can skip the notification.
-8. **Delivery and exactly-once.** `automationEvents` is both the outbox and the
+8. **Delivery and de-duplication.** `automationEvents` is both the outbox and the
    activity log. Each row's `delivery` field is a state machine:
 
    ```text
@@ -195,6 +197,20 @@ Nothing is defined twice.
    - **Lost completions.** If a send or a completion is lost, the lease
      expires (15 minutes). The activity view shows "Reminder not confirmed",
      and the next run retries. The error workflow records the failed run.
+     Records are exactly-once, because there is one row per key. Emails are
+     at-least-once: if a send succeeds but its completion is lost, a later
+     claim can send it again. This rare duplicate is an accepted, documented
+     residual risk. A completion means "some run sent it", not "this run sent
+     it".
+   - **Failure writes.** `automation.deliver` writes `failed` in one mutation
+     that applies only when the row is `queued`, or `claimed` with an expired
+     lease. Otherwise it leaves the row as it is. Claiming a `failed` row
+     returns `skip`, so a replayed old payload cannot send an email that
+     Convex has given up on. Completing a `failed` row moves it to
+     `delivered`, because the send really happened.
+   - **Request creation.** `requests.create` enqueues
+     `notify:<requestId>:pending` (type `request.created`, sent to the owner)
+     through the same enqueue helper that `applyTransition` uses.
 
 9. **Signing.** `convex/model/signing.ts` implements the
    [contract](../.agents/skills/lendloop-engineering/references/n8n-integration.md)
@@ -202,6 +218,9 @@ Nothing is defined twice.
    - Verification uses `crypto.subtle.verify`, with a comment that says why.
    - A test vector in `convex/model/signing.vectors.json` is shared with the n8n
      Code nodes. The README documents it for checking them by hand.
+   - The n8n verifier applies the full contract too: raw bytes, a strict
+     integer timestamp within ±5 minutes, and `POST` plus the webhook path
+     bound into the signature.
    - Every n8n → Convex call is a `POST`, so all of its input, including the
      paging cursor, is inside the signed body. The endpoints reject query
      strings.
@@ -232,7 +251,8 @@ constants: `TOOL_NAME_MAX = 80`, `TOOL_DESCRIPTION_MAX = 500`,
 `REQUEST_NOTE_MAX = 280`, and `LOAN_MAX_DAYS = 30` (inclusive, so
 `end − start ≤ 29`). Convex `args` validators and the client form schemas are
 both built from these constants and the pure parse functions. All text is
-trimmed and must not be empty.
+trimmed and must not be empty. Names, descriptions and notes reject control
+characters, including CR and LF, so user text cannot inject mail headers.
 
 ### `users`
 
@@ -255,7 +275,7 @@ Index: `by_token` (`tokenIdentifier`).
 | `category`    | `CATEGORIES` union: `power_tools`, `hand_tools`, `garden`, `kitchen`, `camping`, `cleaning`, `other`              |                              |
 | `condition`   | `'new' \| 'good' \| 'fair' \| 'worn'`                                                                             |                              |
 | `description` | string                                                                                                            |                              |
-| `listing`     | `{ status: 'listed' } \| { status: 'removed'; removedBy; removedAt; reason: 'owner_deleted' \| 'admin_removed' }` | A union, not flags           |
+| `listing`     | `{ status: 'listed' } \| { status: 'removed'; removedBy; removedAt; reason: 'owner_removed' \| 'admin_removed' }` | A union, not flags           |
 | `updatedAt`   | number                                                                                                            |                              |
 
 Indexes: `by_owner` (`ownerId`), `by_listing_category` (`listing.status`,
@@ -331,34 +351,39 @@ The n8n error workflow writes these rows through the signed failure endpoint.
 
 ## 5. Convex function surface
 
-| Function                                 | Kind              | Access, and what it returns                                                           | Req           |
-| ---------------------------------------- | ----------------- | ------------------------------------------------------------------------------------- | ------------- |
-| `tools.listPublic({ asOf })`             | query (no auth)   | Anyone. Tools that are `available` on `asOf`, bounded to 100, as `{ name, category }` | PUB-2         |
-| `users.ensureCurrent`                    | mutation          | Signed in                                                                             | RBAC-2        |
-| `users.getCurrent`                       | query             | Signed in. Own `firstName`, `role` and `isTrustedLender`                              | RBAC-2        |
-| `tools.list({ category, asOf, cursor })` | query (paginated) | Signed in. Availability, owner first name, `isTrustedLender`, `isMine`                | APP-5         |
-| `tools.listMine`                         | query             | Signed in                                                                             | APP-6         |
-| `tools.create`                           | mutation          | Signed in. Args: `name`, `category`, `condition`, `description` only                  | APP-1         |
-| `tools.update`                           | mutation          | Owner, listed tools only. Same args plus `toolId`                                     | APP-1, RBAC-1 |
-| `tools.remove`                           | mutation          | Owner, listed tools only                                                              | RBAC-1        |
-| `requests.create`                        | mutation          | Signed in. Not your own tool; listed tools only                                       | APP-2         |
-| `requests.approve` / `decline`           | mutation          | Tool owner                                                                            | APP-3         |
-| `requests.cancel`                        | mutation          | Borrower; pending only                                                                | RBAC-3        |
-| `requests.markReturned`                  | mutation          | Tool owner; approved only                                                             | APP-4         |
-| `requests.listMine` / `listIncoming`     | query (paginated) | Parties only, with an activity summary                                                | APP-6, AUT-7  |
-| `admin.removeTool`                       | mutation          | Admin                                                                                 | RBAC table    |
-| `admin.listLoans({ status, cursor })`    | query (paginated) | Admin. `requestId`, tool name, both first names, dates, status, last delivery status  | RBAC table    |
-| `admin.listUsers({ cursor })`            | query (paginated) | Admin. `userId`, `firstName`, `role`, `isTrustedLender`; no email                     | RBAC table    |
-| `admin.setTrustedLender`                 | mutation          | Admin                                                                                 | RBAC table    |
-| `admin.listAutomationFailures`           | query (paginated) | Admin                                                                                 | AUT-6         |
-| `admin.setRole`                          | internalMutation  | An operator, through the CLI only                                                     | RBAC-2        |
-| `automation.deliver`                     | internalAction    | Scheduler                                                                             | AUT-1         |
-| `POST /n8n/deliveries/claim`             | httpAction        | n8n, signed                                                                           | AUT-2, AUT-5  |
-| `POST /n8n/deliveries/complete`          | httpAction        | n8n, signed, idempotent                                                               | AUT-2, AUT-5  |
-| `POST /n8n/overdue-loans`                | httpAction        | n8n, signed, paged                                                                    | AUT-2         |
-| `POST /n8n/workflow-failures`            | httpAction        | n8n, signed, idempotent                                                               | AUT-6         |
+| Function                                 | Kind              | Access, and what it returns                                                                                                                                                               | Req           |
+| ---------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `tools.listPublic({ asOf })`             | query (no auth)   | Anyone. Tools that are `available` on `asOf`, as `{ name, category }`. Reads at most 300 listed tools through the index and returns at most 100. `asOf` must be a valid `YYYY-MM-DD` date | PUB-2         |
+| `users.ensureCurrent`                    | mutation          | Signed in                                                                                                                                                                                 | RBAC-2        |
+| `users.getCurrent`                       | query             | Signed in. Own `firstName`, `role` and `isTrustedLender`                                                                                                                                  | RBAC-2        |
+| `tools.list({ category, asOf, cursor })` | query (paginated) | Signed in. Availability, owner first name, `isTrustedLender`, `isMine`                                                                                                                    | APP-5         |
+| `tools.listMine`                         | query             | Signed in                                                                                                                                                                                 | APP-6         |
+| `tools.create`                           | mutation          | Signed in. Args: `name`, `category`, `condition`, `description` only                                                                                                                      | APP-1         |
+| `tools.update`                           | mutation          | Owner, listed tools only. Same args plus `toolId`                                                                                                                                         | APP-1, RBAC-1 |
+| `tools.remove`                           | mutation          | Owner, listed tools only                                                                                                                                                                  | RBAC-1        |
+| `requests.create`                        | mutation          | Signed in. Not your own tool; listed tools only                                                                                                                                           | APP-2         |
+| `requests.approve` / `decline`           | mutation          | Tool owner                                                                                                                                                                                | APP-3         |
+| `requests.cancel`                        | mutation          | Borrower; pending only                                                                                                                                                                    | RBAC-3        |
+| `requests.markReturned`                  | mutation          | Tool owner; approved only                                                                                                                                                                 | APP-4         |
+| `requests.listMine` / `listIncoming`     | query (paginated) | Parties only, with an activity summary                                                                                                                                                    | APP-6, AUT-7  |
+| `admin.removeTool`                       | mutation          | Admin                                                                                                                                                                                     | RBAC table    |
+| `admin.listLoans({ status, cursor })`    | query (paginated) | Admin. `requestId`, tool name, both first names, dates, status, last delivery status                                                                                                      | RBAC table    |
+| `admin.listUsers({ cursor })`            | query (paginated) | Admin. `userId`, `firstName`, `role`, `isTrustedLender`; no email                                                                                                                         | RBAC table    |
+| `admin.setTrustedLender`                 | mutation          | Admin                                                                                                                                                                                     | RBAC table    |
+| `admin.listAutomationFailures`           | query (paginated) | Admin                                                                                                                                                                                     | AUT-6         |
+| `admin.setRole`                          | internalMutation  | An operator, through the CLI only                                                                                                                                                         | RBAC-2        |
+| `automation.deliver`                     | internalAction    | Scheduler                                                                                                                                                                                 | AUT-1         |
+| `POST /n8n/deliveries/claim`             | httpAction        | n8n, signed                                                                                                                                                                               | AUT-2, AUT-5  |
+| `POST /n8n/deliveries/complete`          | httpAction        | n8n, signed, idempotent                                                                                                                                                                   | AUT-2, AUT-5  |
+| `POST /n8n/overdue-loans`                | httpAction        | n8n, signed, paged                                                                                                                                                                        | AUT-2         |
+| `POST /n8n/workflow-failures`            | httpAction        | n8n, signed, idempotent                                                                                                                                                                   | AUT-6         |
 
 Every `returns` shape is a validator, and a test asserts its exact key set.
+
+`listPublic` takes `asOf` from an anonymous client, which cannot be clamped
+without a clock in the query. Choosing another date reveals only whether a
+named tool is free on that date, never who owns or borrows it. This is
+accepted.
 
 ## 6. Integration contracts
 
@@ -382,7 +407,8 @@ reason code.
 }
 ```
 
-The recipient comes from the transition table in section 4. The payload carries
+The recipient comes from the transition table in section 4, and
+`request.created` goes to the owner. The payload carries
 no ids other than `eventKey`, no email of the other party, and no description
 or note.
 
@@ -411,6 +437,10 @@ signature.
   `{ executionId, workflowName, failedNode, errorCode }`. It is idempotent on
   `executionId`.
 
+- A reused `executionId` with a different body returns `409`.
+- `N8N_REQUEST_WEBHOOK_URL` must be `https` outside local development;
+  `convex/env.ts` enforces this.
+
 Every non-`2xx` response stops the n8n workflow, so the error workflow runs.
 `skip` and `busy` are `200` responses. A Switch node routes `skip` past the
 send, and routes `busy` to a `503` reply (notifications) or past the send
@@ -424,13 +454,26 @@ send, and routes `busy` to a `503` reply (notifications) or past the send
 | `overdue-reminders`    | Schedule, daily at 08:00 neighbourhood time                     | Loop over the pages of overdue loans → for each loan: claim → Switch on decision → send email → complete                                                                           |
 | `error-handler`        | Error Trigger                                                   | Record the failure in Convex → email the operator (Mailpit) with workflow name, failed node, execution id and error code only                                                      |
 
+- Emails are plain text. User-controlled values such as tool names are never
+  rendered as HTML, so they cannot inject links or markup. The subject line
+  uses only fixed text and the tool name, which the validators keep free of
+  CR and LF.
+- An unauthenticated request to the notification webhook gets a `401` from
+  "Respond to Webhook" and the execution ends normally. It does not trigger
+  the error workflow, so forged traffic cannot flood the operator's inbox or
+  the failures table.
+- The error workflow maps failures to a fixed allow-list of `errorCode`
+  values by node type, such as `SMTP_FAILED` or `CONVEX_HTTP_FAILED`. It never
+  forwards `error.message`, which can contain addresses or response bodies.
 - Both business workflows set `settings.errorWorkflow` to `error-handler`.
 - HTTP and email nodes retry on fail: 3 tries, 5 seconds apart.
 - No node uses `continueOnFail`. `guard:n8n` passes on every export.
 - n8n keeps no execution data for successful runs:
-  `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`, `EXECUTIONS_DATA_PRUNE=true` and
-  `EXECUTIONS_DATA_MAX_AGE=168`. Failed runs are kept for 7 days so they can be
-  debugged.
+  `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`,
+  `EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS=false`, `EXECUTIONS_DATA_PRUNE=true`
+  and `EXECUTIONS_DATA_MAX_AGE=168`. Failed runs, which can include a
+  recipient's email, are kept for 7 days so they can be debugged. The README's
+  data-minimisation section states this.
 
 ### How workflows get the HMAC secrets (spike at the start of T13)
 
@@ -440,7 +483,9 @@ supported way to sign and verify in n8n without a literal secret in the
 workflow. The candidates, in order of preference:
 
 1. A credential-backed mechanism that the n8n version in use supports, such as
-   n8n Variables or external secrets, where the licence allows it.
+   external secrets, where the licence allows it. n8n Variables are not
+   better than `$env`: any workflow editor can read them too. Whichever option
+   is chosen, the spike records who can read the secret.
 2. `$env` access for the two HMAC secrets only (`N8N_BLOCK_ENV_ACCESS_IN_NODE=false`).
    The n8n container's environment then holds nothing else secret:
    `N8N_ENCRYPTION_KEY` and the SMTP password are passed through `_FILE`
@@ -552,7 +597,8 @@ Acceptance criteria:
 - [ ] Responses carry a nonce CSP, `X-Content-Type-Options: nosniff`,
       `Referrer-Policy` and `frame-ancestors 'none'`. A unit test covers the
       header builder.
-- [ ] The architecture table in the engineering skill matches the real layout.
+- [ ] The architecture table in the engineering skill matches the real layout,
+      including `convex/lib/` for the ctx-bound authz helpers.
 
 ### T2: Local stack with Docker Compose, Convex and env (M)
 
@@ -608,7 +654,9 @@ parallel with T2 and T3.
 
 - `CATEGORIES`, `CONDITIONS`, the text-limit constants and the parsers
 - `toLocalDate`, `parseIsoDate`, `doRangesOverlap` and `countLoanDays`
-- `transition()`, `deriveAvailability()` and `isOverdue()`
+- `transition()`, `deriveAvailability()`, `effectiveEndDate()` and
+  `isOverdue()`
+- `claimDelivery()` and `completeDelivery()` in `convex/model/delivery.ts`
 - `selectRecipient()`, which picks the recipient from the status and reason
 - `nextRetryDelay()`
 
@@ -623,6 +671,12 @@ Acceptance criteria:
       `endDate < asOf` (which gives `overdue`, not `available`) and the
       `start == asOf` and `end == asOf` cases.
 - [ ] Overlap cases: touching ranges, containment and single-day loans.
+      `deriveAvailability`, `isOverdue` and the overlap check share the same
+      boundary fixtures.
+- [ ] Text parsers reject CR, LF and other control characters.
+- [ ] Delivery state machine table: claim gives `proceed` for queued and
+      expired leases, `busy` for live leases, and `skip` for delivered and
+      failed. A failure write leaves `delivered` unchanged.
 - [ ] Date validation rejects an end before the start, a start in the past, an
       invalid date such as `2027-02-30`, and ranges of 31 days. It accepts
       ranges of 29 and 30 days.
@@ -645,8 +699,9 @@ Covers PUB-2, APP-1, APP-5, APP-6 and RBAC-1. Depends on T3 and T4.
 
 Acceptance criteria:
 
-- [ ] `listPublic` returns only tools that are available on `asOf`, bounded,
-      and as exactly `{ name, category }`. A key-set test fails if a field is
+- [ ] `listPublic` returns only tools that are available on `asOf`, with the
+      scan and the output both bounded, as exactly `{ name, category }`. A
+      malformed `asOf` is rejected. A key-set test fails if a field is
       added.
 - [ ] `tools.list` never returns `ownerId` or an email (key-set test).
 - [ ] `update` and `remove` by another user return `NOT_FOUND`, and the owner
@@ -693,7 +748,9 @@ Acceptance criteria:
       `convex-test` matrix.
 - [ ] An illegal transition through the API is rejected, for example approving
       a declined request or marking a pending one returned.
-- [ ] Of two overlapping approvals, the second fails.
+- [ ] Of two overlapping approvals, the second fails. Approving a request
+      whose start date has passed fails with `EXPIRED`.
+- [ ] Creating a request enqueues exactly one event, addressed to the owner.
 - [ ] Approving a request declines the overlapping pending requests
       (`overlap`) and leaves non-overlapping ones pending.
 - [ ] Owner removal and admin removal produce the same cascade: pending
@@ -780,7 +837,10 @@ Acceptance criteria:
       signature made for another method or path all fail.
 - [ ] Verification uses `crypto.subtle.verify`, and nothing compares
       signatures with `===`.
-- [ ] A payload builder test asserts the exact key set for each event type.
+- [ ] A payload builder test asserts the exact key set for each event type,
+      including `request.created`.
+- [ ] A final transient failure recorded after n8n completed the event leaves
+      the row `delivered`.
 - [ ] A transient error (`503`) is retried up to 5 attempts and then recorded
       as `failed`. A `401` is recorded as `failed` after one attempt. A `200`
       leaves the event for n8n to complete.
@@ -807,6 +867,8 @@ Acceptance criteria:
       event returns `409`.
 - [ ] A loan due today is not in the overdue list, and a loan that is no longer
       overdue gets `skip`.
+- [ ] Claiming a `failed` event returns `skip`. A reused `executionId` with a
+      different body returns `409`.
 - [ ] Paging: 101 overdue loans come back as two pages, and none are missing.
 - [ ] The overdue response contains exactly the documented fields.
 
@@ -829,6 +891,11 @@ Acceptance criteria:
   - [ ] A request status change produces exactly one email in Mailpit, and the
         event ends `delivered`.
   - [ ] A forged signature gets a `401`, and the Convex event ends `failed`.
+  - [ ] A validly signed request with a timestamp 6 minutes old gets a `401`.
+  - [ ] 50 forged POSTs produce no `workflowFailures` rows and no operator
+        emails.
+  - [ ] A tool named `<b>x</b><a href=//e>y</a>` arrives in Mailpit as literal
+        text, with no `<a>` element.
   - [ ] Running the reminder workflow twice on the same day sends one email per
         overdue loan.
   - [ ] A forced SMTP failure leaves the event not delivered, records a
