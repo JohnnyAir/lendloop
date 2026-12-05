@@ -890,7 +890,7 @@ Acceptance criteria:
       leaves the event for n8n to complete.
 - [ ] Enqueuing the same key twice creates no second row.
 - [ ] A missing `N8N_WEBHOOK_SECRET` fails closed and records `failed` with
-      `CONFIG_MISSING`, never `delivered`.
+      `config_missing`, never `delivered`.
 
 ### T12: Convex HTTP endpoints for n8n (M)
 

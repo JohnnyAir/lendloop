@@ -1,3 +1,4 @@
+import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
@@ -69,8 +70,9 @@ export const requirePendingCapacity = async (
 };
 
 /**
- * Adds the notification for a request entering a status to the outbox. A key that is already
- * queued adds nothing, so a retried mutation cannot notify twice. Delivery reads the outbox.
+ * Adds the notification for a request entering a status to the outbox and schedules its
+ * delivery, which runs once this mutation commits. A key that is already in the outbox adds
+ * nothing, so a retried mutation cannot notify twice.
  */
 export const enqueueEvent = async (
   ctx: MutationCtx,
@@ -82,12 +84,13 @@ export const enqueueEvent = async (
     .withIndex('by_key', (q) => q.eq('idempotencyKey', idempotencyKey))
     .first();
   if (existing !== null) return;
-  await ctx.db.insert('automationEvents', {
+  const eventId = await ctx.db.insert('automationEvents', {
     requestId,
     idempotencyKey,
     notice: { kind: 'request_notification', event },
     delivery: { status: 'queued', attempts: 0 },
   });
+  await ctx.scheduler.runAfter(0, internal.automation.deliver, { eventId, attempt: 1 });
 };
 
 /**

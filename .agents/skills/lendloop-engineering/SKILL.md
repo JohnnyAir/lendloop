@@ -57,6 +57,7 @@ convex/
   lib/               ctx-bound helpers: auth checks, function builders (functions.ts),
                      applyTransition and enqueueEvent (planned)
   *.ts               thin public/internal functions, built only from lib/functions.ts
+  automation.ts      outbox delivery: signs and POSTs request notifications to n8n, retries
   http.ts            signed HTTP endpoints for n8n (planned)
 n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)
 scripts/quality/     the quality:agent gate runner and guards

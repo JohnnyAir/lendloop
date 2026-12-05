@@ -1,7 +1,10 @@
 /** How long a claimed delivery is held before another run may claim it. */
 export const LEASE_MS = 15 * 60_000;
 
-/** Waits before attempts 2 to 5 of a notification delivery: 1, 5, 15 and 30 minutes. */
+/**
+ * Waits before attempts 2 to 5 of a notification delivery: 1, 5, 15 and 30 minutes. Five
+ * attempts in all, spread over longer than a lease, so a `busy` answer is retried after it ends.
+ */
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000] as const;
 
 /** Error codes recorded on a failed delivery. Never an error body or anything personal. */
@@ -9,8 +12,11 @@ export const DELIVERY_ERROR_CODES = [
   'network_error',
   'http_4xx',
   'http_5xx',
+  'http_unexpected',
   'rate_limited',
   'lease_expired',
+  'config_missing',
+  'data_missing',
 ] as const;
 
 export type DeliveryErrorCode = (typeof DELIVERY_ERROR_CODES)[number];
@@ -123,4 +129,21 @@ export type RetryDecision =
 export const nextRetryDelay = (attempt: number): RetryDecision => {
   const delayMs = RETRY_DELAYS_MS[attempt - 1];
   return delayMs === undefined ? { action: 'give_up' } : { action: 'retry', delayMs };
+};
+
+export type SendOutcome =
+  | Readonly<{ kind: 'sent' }>
+  | Readonly<{ kind: 'retryable'; errorCode: 'http_5xx' | 'rate_limited' | 'network_error' }>
+  | Readonly<{ kind: 'permanent'; errorCode: 'http_4xx' | 'http_unexpected' }>;
+
+/**
+ * What a webhook response status means for a delivery. A 2xx means n8n sent the email; 429 and
+ * 5xx are worth retrying; any other status, such as 401 on a bad signature, will not change.
+ */
+export const classifyResponse = (status: number): SendOutcome => {
+  if (status >= 200 && status < 300) return { kind: 'sent' };
+  if (status === 429) return { kind: 'retryable', errorCode: 'rate_limited' };
+  if (status >= 500 && status < 600) return { kind: 'retryable', errorCode: 'http_5xx' };
+  if (status >= 400 && status < 500) return { kind: 'permanent', errorCode: 'http_4xx' };
+  return { kind: 'permanent', errorCode: 'http_unexpected' };
 };
