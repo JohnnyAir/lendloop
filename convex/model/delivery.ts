@@ -1,0 +1,122 @@
+/** How long a claimed delivery is held before another run may claim it. */
+export const LEASE_MS = 15 * 60_000;
+
+/** Waits before attempts 2 to 5 of a notification delivery: 1, 5, 15 and 30 minutes. */
+export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000] as const;
+
+/** Error codes recorded on a failed delivery. Never an error body or anything personal. */
+export const DELIVERY_ERROR_CODES = [
+  'network_error',
+  'http_4xx',
+  'http_5xx',
+  'rate_limited',
+  'lease_expired',
+] as const;
+
+export type DeliveryErrorCode = (typeof DELIVERY_ERROR_CODES)[number];
+
+export type Delivery =
+  | Readonly<{ status: 'queued'; attempts: number }>
+  | Readonly<{ status: 'claimed'; attempts: number; leaseUntil: number }>
+  | Readonly<{ status: 'delivered'; attempts: number; deliveredAt: number }>
+  | Readonly<{
+      status: 'failed';
+      attempts: number;
+      failedAt: number;
+      errorCode: DeliveryErrorCode;
+    }>;
+
+export type ClaimResult =
+  Readonly<{ decision: 'proceed'; delivery: Delivery }> | Readonly<{ decision: 'busy' | 'skip' }>;
+
+/**
+ * Claims a delivery for one send. `proceed` takes a lease; `busy` means another run holds a
+ * live lease; `skip` means it was delivered, or Convex gave up on it.
+ */
+export const claimDelivery = (delivery: Delivery, now: number): ClaimResult => {
+  switch (delivery.status) {
+    case 'queued':
+      return { decision: 'proceed', delivery: claim(delivery.attempts, now) };
+    case 'claimed':
+      return delivery.leaseUntil > now
+        ? { decision: 'busy' }
+        : { decision: 'proceed', delivery: claim(delivery.attempts, now) };
+    case 'delivered':
+    case 'failed':
+      return { decision: 'skip' };
+  }
+};
+
+const claim = (attempts: number, now: number): Delivery => ({
+  status: 'claimed',
+  attempts: attempts + 1,
+  leaseUntil: now + LEASE_MS,
+});
+
+export type CompleteResult =
+  | Readonly<{ outcome: 'delivered'; delivery: Delivery }>
+  | Readonly<{ outcome: 'already_delivered' }>
+  | Readonly<{ outcome: 'not_claimed' }>;
+
+/**
+ * Records that a send happened. A failed delivery still moves to delivered, because the send
+ * really happened; an unclaimed one cannot be completed.
+ */
+export const completeDelivery = (delivery: Delivery, now: number): CompleteResult => {
+  switch (delivery.status) {
+    case 'claimed':
+    case 'failed':
+      return {
+        outcome: 'delivered',
+        delivery: { status: 'delivered', attempts: delivery.attempts, deliveredAt: now },
+      };
+    case 'delivered':
+      return { outcome: 'already_delivered' };
+    case 'queued':
+      return { outcome: 'not_claimed' };
+  }
+};
+
+export type FailResult =
+  | Readonly<{ outcome: 'failed'; delivery: Delivery }>
+  | Readonly<{ outcome: 'lease_live'; leaseUntil: number }>
+  | Readonly<{ outcome: 'unchanged' }>;
+
+/**
+ * Records that Convex gave up on a delivery. Applies only to a queued delivery or an expired
+ * claim; a live claim reports when its lease ends, and a finished delivery is left alone.
+ */
+export const failDelivery = (
+  delivery: Delivery,
+  { now, errorCode }: Readonly<{ now: number; errorCode: DeliveryErrorCode }>,
+): FailResult => {
+  switch (delivery.status) {
+    case 'queued':
+      return { outcome: 'failed', delivery: fail(delivery.attempts, now, errorCode) };
+    case 'claimed':
+      return delivery.leaseUntil > now
+        ? { outcome: 'lease_live', leaseUntil: delivery.leaseUntil }
+        : { outcome: 'failed', delivery: fail(delivery.attempts, now, errorCode) };
+    case 'delivered':
+    case 'failed':
+      return { outcome: 'unchanged' };
+  }
+};
+
+const fail = (attempts: number, now: number, errorCode: DeliveryErrorCode): Delivery => ({
+  status: 'failed',
+  attempts,
+  failedAt: now,
+  errorCode,
+});
+
+export type RetryDecision =
+  Readonly<{ action: 'retry'; delayMs: number }> | Readonly<{ action: 'give_up' }>;
+
+/** What to do after `attempt` (counted from 1) failed with a retryable error. */
+export const nextRetryDelay = (attempt: number): RetryDecision => {
+  const delayMs = RETRY_DELAYS_MS[attempt - 1];
+  return Number.isInteger(attempt) && attempt >= 1 && delayMs !== undefined
+    ? { action: 'retry', delayMs }
+    : { action: 'give_up' };
+};

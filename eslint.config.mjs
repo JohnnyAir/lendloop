@@ -146,6 +146,39 @@ export default tseslint.config(
     },
   },
   {
+    // The domain model is pure: no Convex server code and no clock. Callers pass the time in.
+    files: ['convex/model/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...RESTRICTED_SYNTAX,
+        NO_DEFAULT_EXPORT,
+        {
+          selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']",
+          message: 'convex/model is pure: take the time as an argument.',
+        },
+        {
+          selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+          message: 'convex/model is pure: take the time as an argument.',
+        },
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'convex/server', message: 'convex/model is pure: no Convex server code.' },
+          ],
+          patterns: [
+            {
+              group: ['**/_generated/**', '**/lib/**', 'convex/server/*'],
+              message: 'convex/model is pure: no Convex server code.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.{js,mjs,cjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
