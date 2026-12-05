@@ -30,7 +30,7 @@ import { SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from './model/signing
 const WEBHOOK_TIMEOUT_MS = 30_000;
 
 /** Mirrors `NotificationPayload` in model/notifications.ts. */
-const payloadValidator = v.object({
+export const payloadValidator = v.object({
   eventKey: v.string(),
   type: literals(NOTIFICATION_TYPES),
   reason: v.optional(literals([...DECLINE_REASONS, ...CANCEL_REASONS])),
