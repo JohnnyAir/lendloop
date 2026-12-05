@@ -581,6 +581,8 @@ an error that names the variable but never includes a value.
 
 ## 12. Tasks
 
+GitHub issues: [T1](https://github.com/JohnnyAir/lendloop/issues/4), [T2](https://github.com/JohnnyAir/lendloop/issues/5), [T3](https://github.com/JohnnyAir/lendloop/issues/6), [T4](https://github.com/JohnnyAir/lendloop/issues/7), [T5](https://github.com/JohnnyAir/lendloop/issues/8), [T6](https://github.com/JohnnyAir/lendloop/issues/9), [T7](https://github.com/JohnnyAir/lendloop/issues/10), [T8](https://github.com/JohnnyAir/lendloop/issues/11), [T9](https://github.com/JohnnyAir/lendloop/issues/12), [T10](https://github.com/JohnnyAir/lendloop/issues/13), [T11](https://github.com/JohnnyAir/lendloop/issues/14), [T12](https://github.com/JohnnyAir/lendloop/issues/15), [T13](https://github.com/JohnnyAir/lendloop/issues/16), [T14](https://github.com/JohnnyAir/lendloop/issues/17), [T15](https://github.com/JohnnyAir/lendloop/issues/18).
+
 Tasks are in dependency order. Sizes: S is about half a day, M about a day, L
 about two days.
 
