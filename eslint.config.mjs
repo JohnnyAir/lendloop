@@ -1,0 +1,86 @@
+// @ts-check
+import js from '@eslint/js';
+import functional from 'eslint-plugin-functional';
+import globals from 'globals';
+import tseslint from 'typescript-eslint';
+
+/**
+ * Lint rules are the mechanical half of the style constitution
+ * (.agents/skills/lendloop-engineering/references/typescript-fp.md).
+ * Never relax a rule to get a change through: fix the code instead.
+ */
+export default tseslint.config(
+  {
+    ignores: [
+      'node_modules/',
+      '.next/',
+      'coverage/',
+      'convex/_generated/',
+      'n8n/',
+      'next-env.d.ts',
+    ],
+  },
+  js.configs.recommended,
+  tseslint.configs.strictTypeChecked,
+  tseslint.configs.stylisticTypeChecked,
+  {
+    languageOptions: {
+      globals: { ...globals.node },
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    plugins: { functional },
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
+    rules: {
+      // Correctness
+      eqeqeq: ['error', 'always'],
+      'no-implicit-coercion': 'error',
+      '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/switch-exhaustiveness-check': [
+        'error',
+        { considerDefaultExhaustiveForUnions: false, requireDefaultForNonUnion: true },
+      ],
+      '@typescript-eslint/prefer-nullish-coalescing': 'error',
+      '@typescript-eslint/consistent-type-imports': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
+
+      // Security
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-new-func': 'error',
+      'no-script-url': 'error',
+
+      // Functional style
+      'functional/no-let': 'error',
+      'functional/no-loop-statements': 'error',
+      'functional/no-classes': 'error',
+      'functional/no-this-expressions': 'error',
+      'functional/immutable-data': [
+        'error',
+        { ignoreImmediateMutation: true, ignoreAccessorPattern: ['process.exitCode'] },
+      ],
+      'no-param-reassign': ['error', { props: true }],
+      'prefer-const': 'error',
+      'prefer-arrow-callback': 'error',
+      'func-style': ['error', 'expression'],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TSEnumDeclaration',
+          message: 'Use a string literal union or an `as const` object instead of an enum.',
+        },
+        {
+          selector: 'CallExpression[callee.type=/FunctionExpression$/]',
+          message: 'Avoid IIFEs. Use a named function or module scope.',
+        },
+      ],
+    },
+  },
+  {
+    files: ['**/*.{js,mjs,cjs}'],
+    extends: [tseslint.configs.disableTypeChecked],
+  },
+);

@@ -1,0 +1,65 @@
+/** A named pattern for a credential shape that must never be committed. */
+type SecretRule = Readonly<{ id: string; pattern: RegExp }>;
+
+/** A secret-looking match found in a text, without the matched value. */
+export type SecretFinding = Readonly<{ rule: string; line: number }>;
+
+/** Marks a line as a reviewed false positive (same convention as detect-secrets). */
+export const ALLOW_MARKER = 'pragma: allowlist secret';
+
+const SECRET_RULES: readonly SecretRule[] = [
+  { id: 'private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/ },
+  { id: 'clerk-or-stripe-secret-key', pattern: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}/ },
+  { id: 'slack-token', pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
+  { id: 'slack-webhook', pattern: /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]+/ },
+  {
+    id: 'discord-webhook',
+    pattern: /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+/,
+  },
+  { id: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}/ },
+  { id: 'convex-deploy-key', pattern: /\b(?:prod|dev|preview):[a-z0-9-]+\|[A-Za-z0-9+/=]{20,}/ },
+  { id: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
+];
+
+/** `NAME_SECRET = "value"` style assignments; the value is judged by entropy. */
+const ASSIGNMENT =
+  /\b[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?([A-Za-z0-9+/_=.-]{20,})/i;
+
+const MIN_ENTROPY_BITS = 3.5;
+
+/** Shannon entropy in bits per character. */
+export const measureEntropy = (value: string): number => {
+  const counts = Array.from(value).reduce<Readonly<Record<string, number>>>(
+    (acc, char) => ({ ...acc, [char]: (acc[char] ?? 0) + 1 }),
+    {},
+  );
+  return Object.values(counts)
+    .map((count) => count / value.length)
+    .reduce((bits, p) => bits - p * Math.log2(p), 0);
+};
+
+/** True when a value looks like a real random credential rather than a word or placeholder. */
+export const isHighEntropySecret = (value: string): boolean =>
+  /[A-Za-z]/.test(value) && /\d/.test(value) && measureEntropy(value) >= MIN_ENTROPY_BITS;
+
+const matchesAssignment = (line: string): boolean => {
+  const value = ASSIGNMENT.exec(line)?.[1];
+  return value !== undefined && isHighEntropySecret(value);
+};
+
+/** Rule ids whose pattern matches one line. */
+export const findSecretRules = (line: string): readonly string[] => [
+  ...SECRET_RULES.filter(({ pattern }) => pattern.test(line)).map(({ id }) => id),
+  ...(matchesAssignment(line) ? ['high-entropy-assignment'] : []),
+];
+
+/** Every secret-looking line in a text, skipping lines marked with {@link ALLOW_MARKER}. */
+export const findSecrets = (text: string): readonly SecretFinding[] =>
+  text
+    .split('\n')
+    .flatMap((content, index) =>
+      content.includes(ALLOW_MARKER)
+        ? []
+        : findSecretRules(content).map((rule) => ({ rule, line: index + 1 })),
+    );
