@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getFunctionName, type FunctionReference } from 'convex/server';
 import { ConvexError } from 'convex/values';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Id } from '@/convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
 import { DeleteToolDialog } from './delete-tool-dialog';
 
 const remove = vi.hoisted(() => vi.fn<(args: unknown) => Promise<unknown>>());
 
-vi.mock('convex/react', () => ({ useMutation: () => remove }));
+const useMutation = vi.hoisted(() => vi.fn<(reference: unknown) => unknown>());
+
+vi.mock('convex/react', () => ({ useMutation }));
+
+beforeEach(() => {
+  useMutation.mockReturnValue(remove);
+});
 
 afterEach(() => {
   cleanup();
   remove.mockReset();
+  useMutation.mockReset();
 });
 
 const openDialog = () => {
@@ -65,4 +73,31 @@ describe('DeleteToolDialog', () => {
 
     expect(actual).toEqual(expected);
   });
+
+  test.each([
+    ['owner', 'tools:remove', /loans that have not started will be cancelled\. This/],
+    ['admin', 'admin:removeTool', /a loan in progress stays until it is returned/],
+  ] as const)(
+    'given the %s scope, should use %s and explain what removal does',
+    (scope, functionName, description) => {
+      render(
+        <DeleteToolDialog
+          scope={scope}
+          toolId={'tool_1' as Id<'tools'>}
+          name="Cordless drill"
+          trigger={<Button>Remove</Button>}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+      const reference = useMutation.mock.calls[0]?.[0] as FunctionReference<'mutation'>;
+      const actual = {
+        functionName: getFunctionName(reference),
+        description: description.test(screen.getByRole('alertdialog').textContent),
+      };
+      const expected = { functionName, description: true };
+
+      expect(actual).toEqual(expected);
+    },
+  );
 });

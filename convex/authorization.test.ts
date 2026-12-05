@@ -15,7 +15,20 @@ const PUBLIC_BY_DESIGN: ReadonlySet<string> = new Set<string>([
   'tools:listPublic',
 ]);
 
-type Fixtures = Readonly<{ toolId: Id<'tools'>; requestId: Id<'borrowRequests'> }>;
+/**
+ * Privileged argument names a function may declare, each with the reason. Each one names the
+ * target of an admin action; the caller's own role is always read from their user row.
+ */
+const ALLOWED_PRIVILEGED_ARGS: ReadonlySet<string> = new Set<string>([
+  // The admin chooses which lender to mark or unmark.
+  'admin:setTrustedLender.userId',
+]);
+
+type Fixtures = Readonly<{
+  userId: Id<'users'>;
+  toolId: Id<'tools'>;
+  requestId: Id<'borrowRequests'>;
+}>;
 
 const PAGE = { numItems: 10, cursor: null };
 const TOOL_FIELDS = {
@@ -27,6 +40,7 @@ const TOOL_FIELDS = {
 
 /** Valid arguments for each public function, so the auth check is reached. */
 const sampleArgs = ({
+  userId,
   toolId,
   requestId,
 }: Fixtures): Readonly<Record<string, Record<string, unknown>>> => ({
@@ -45,6 +59,10 @@ const sampleArgs = ({
   'requests:markReturned': { requestId },
   'requests:listMine': { paginationOpts: PAGE },
   'requests:listIncoming': { paginationOpts: PAGE },
+  'admin:removeTool': { toolId },
+  'admin:listLoans': { status: 'approved', asOf: '2027-01-10', paginationOpts: PAGE },
+  'admin:listUsers': { paginationOpts: PAGE },
+  'admin:setTrustedLender': { userId, trusted: true },
 });
 
 /** A real tool and request, so id validators accept the sample arguments. */
@@ -70,7 +88,7 @@ const createFixtures = (): Promise<Fixtures> =>
       endDate: '2027-01-11',
       state: { status: 'pending' },
     });
-    return { toolId, requestId };
+    return { userId: ownerId, toolId, requestId };
   });
 
 type RegisteredFunction = Readonly<{
@@ -205,7 +223,20 @@ describe('public Convex functions', () => {
   test('given every public function, should declare object args that name no privilege or owner', async () => {
     const functions = await listPublicFunctions();
 
-    const actual = functions.flatMap(({ name, args }) => auditArgs(name, args));
+    const actual = functions
+      .flatMap(({ name, args }) => auditArgs(name, args))
+      .filter((leak) => !ALLOWED_PRIVILEGED_ARGS.has(leak));
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the privileged-argument allow-list, should name only arguments that exist', async () => {
+    const leaks = new Set(
+      (await listPublicFunctions()).flatMap(({ name, args }) => auditArgs(name, args)),
+    );
+
+    const actual = [...ALLOWED_PRIVILEGED_ARGS].filter((entry) => !leaks.has(entry));
     const expected: readonly string[] = [];
 
     expect(actual).toEqual(expected);
