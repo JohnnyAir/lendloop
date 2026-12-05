@@ -66,8 +66,13 @@ describe('completeDelivery', () => {
       failed,
       { outcome: 'delivered', delivery: { status: 'delivered', attempts: 5, deliveredAt: NOW } },
     ],
-    ['a delivered delivery', delivered, { outcome: 'already_delivered' }],
+    ['a delivered delivery', delivered, { outcome: 'already_delivered', delivery: delivered }],
     ['an unclaimed delivery', queued, { outcome: 'not_claimed' }],
+    [
+      'a failed delivery no run claimed',
+      { status: 'failed', attempts: 0, failedAt: NOW - 10, errorCode: 'config_missing' } as const,
+      { outcome: 'not_claimed' },
+    ],
   ])('given %s, should return %j', (_label, delivery, expected) => {
     const actual = completeDelivery(delivery, { now: NOW });
 

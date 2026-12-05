@@ -183,6 +183,45 @@ To check an n8n Code node by hand, sign each vector in
 its `secret` and compare the result with its `signature`. The vector secret is
 public test data; never use it in a deployment.
 
+### Endpoints for n8n
+
+n8n calls four Convex HTTP endpoints, all `POST` with the whole input in the
+signed JSON body, at `https://<deployment>.convex.site` (locally
+`http://convex-backend:3211` from the compose network).
+
+| Path                       | Body                                                                                      | Answer                                                                                                         |
+| -------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `/n8n/deliveries/claim`    | `{ kind: 'request_notification', eventKey }` or `{ kind: 'overdue_reminder', requestId }` | `{ decision: 'proceed' \| 'skip' \| 'busy', eventKey }`                                                        |
+| `/n8n/deliveries/complete` | `{ eventKey }`                                                                            | `{ eventKey, status: 'delivered', deliveredAt }`                                                               |
+| `/n8n/overdue-loans`       | `{ cursor: string \| null }`                                                              | `{ asOf, loans: [{ requestId, borrower: { email, firstName }, toolName, dueDate, daysOverdue }], nextCursor }` |
+| `/n8n/workflow-failures`   | `{ executionId, workflowName, failedNode, errorCode }`                                    | `{ executionId, status: 'recorded' }`                                                                          |
+
+- Every request is checked before its body is decoded: no query string, at
+  most 16 KiB, then the signature over the raw bytes with
+  `CONVEX_WEBHOOK_SECRET`. A failure gets a generic `401` and is logged by
+  reason code only. Bodies with unknown keys or invalid values get `400`.
+- Rate limits count only signed calls, per endpoint: claim and complete 1,000
+  a minute, the others 60 a minute (`429` beyond that). Forged traffic cannot
+  use them up.
+  Forged traffic itself is not rate limited: it is rejected after one bounded
+  read and one HMAC, and anything beyond that is left to the platform's limits.
+- Any other failure inside an endpoint, such as a cursor Convex does not
+  recognise, answers a generic `500` and is logged in Convex by error name, so
+  the n8n error workflow sees a failed run.
+- Use two different random values for `CONVEX_WEBHOOK_SECRET` and
+  `N8N_WEBHOOK_SECRET`, so a leak of one does not expose the other direction.
+- A reminder's key is derived on the server as
+  `reminder:<requestId>:<today>`, so a second run on the same day gets `skip`
+  once the first one completed. A loan due today is not overdue. The list is
+  read for the current day on each page, so schedule the daily run well away
+  from midnight.
+- Completing an event twice returns the same record. An event no run claimed
+  cannot be completed (`409`).
+- `errorCode` must be one of `SMTP_FAILED`, `CONVEX_HTTP_FAILED`,
+  `CODE_FAILED`, `TRIGGER_FAILED` or `UNKNOWN`. Error messages are never
+  accepted, because they can carry email addresses or response bodies. A
+  repeated `executionId` with a different body gets `409`.
+
 ## Working in this repository
 
 - [Implementation plan](docs/implementation-plan.md) — architecture, data

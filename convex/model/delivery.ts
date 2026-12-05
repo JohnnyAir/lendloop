@@ -62,14 +62,15 @@ const claim = (attempts: number, now: number): Delivery => ({
   leaseUntil: now + LEASE_MS,
 });
 
+type DeliveredDelivery = Extract<Delivery, { status: 'delivered' }>;
+
 export type CompleteResult =
-  | Readonly<{ outcome: 'delivered'; delivery: Delivery }>
-  | Readonly<{ outcome: 'already_delivered' }>
+  | Readonly<{ outcome: 'delivered' | 'already_delivered'; delivery: DeliveredDelivery }>
   | Readonly<{ outcome: 'not_claimed' }>;
 
 /**
- * Records that a send happened. A failed delivery still moves to delivered, because the send
- * really happened; an unclaimed one cannot be completed.
+ * Records that a send happened. A failed delivery that n8n had claimed still moves to
+ * delivered, because the send really happened; one no run ever claimed cannot be completed.
  */
 export const completeDelivery = (
   delivery: Delivery,
@@ -77,17 +78,20 @@ export const completeDelivery = (
 ): CompleteResult => {
   switch (delivery.status) {
     case 'claimed':
+      return deliver(delivery.attempts, now);
     case 'failed':
-      return {
-        outcome: 'delivered',
-        delivery: { status: 'delivered', attempts: delivery.attempts, deliveredAt: now },
-      };
+      return delivery.attempts > 0 ? deliver(delivery.attempts, now) : { outcome: 'not_claimed' };
     case 'delivered':
-      return { outcome: 'already_delivered' };
+      return { outcome: 'already_delivered', delivery };
     case 'queued':
       return { outcome: 'not_claimed' };
   }
 };
+
+const deliver = (attempts: number, now: number): CompleteResult => ({
+  outcome: 'delivered',
+  delivery: { status: 'delivered', attempts, deliveredAt: now },
+});
 
 export type FailResult =
   | Readonly<{ outcome: 'failed'; delivery: Delivery }>

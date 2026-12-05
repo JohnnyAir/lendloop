@@ -59,7 +59,8 @@ convex/
   *.ts               thin functions: public ones built only from lib/functions.ts, internal
                      ones from the generated internal builders
   automation.ts      outbox delivery: signs and POSTs request notifications to n8n, retries
-  http.ts            signed HTTP endpoints for n8n (planned)
+  http.ts            signed HTTP endpoints for n8n (routes only; checks in lib/webhooks.ts)
+  n8n.ts             internal claim, complete, overdue list and failure log behind http.ts
 n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)
 scripts/quality/     the quality:agent gate runner and guards
 docker-compose.yml   local stack: self-hosted Convex, dashboard, n8n, Mailpit

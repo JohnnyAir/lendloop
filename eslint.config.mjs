@@ -109,7 +109,7 @@ export default tseslint.config(
       '*.config.{js,mjs,cjs,ts,mts}',
       'app/**/{page,layout,loading,error,not-found,template,default,route,global-error}.{ts,tsx}',
       'proxy.ts',
-      'convex/{schema,auth.config,crons}.ts',
+      'convex/{schema,auth.config,crons,http}.ts',
     ],
     rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SYNTAX] },
   },
@@ -148,7 +148,7 @@ export default tseslint.config(
   {
     // Reads use an index range, never a post-filter, so query cost stays bounded and visible.
     files: ['convex/**/*.ts'],
-    ignores: ['convex/{schema,auth.config,crons}.ts', 'convex/model/**'],
+    ignores: ['convex/{schema,auth.config,crons,http}.ts', 'convex/model/**'],
     rules: {
       'no-restricted-syntax': [
         'error',

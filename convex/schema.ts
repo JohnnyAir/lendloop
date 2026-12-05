@@ -4,6 +4,7 @@ import { rateLimitTables } from 'convex-helpers/server/rateLimit';
 import { CANCEL_REASONS, DECLINE_REASONS, REMOVAL_REASONS } from './model/requests.ts';
 import { CATEGORIES, CONDITIONS } from './model/validators.ts';
 import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
+import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
 
 /** A union validator of string literals, built from a constant list. */
 export const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
@@ -121,4 +122,12 @@ export default defineSchema({
     .index('by_key', ['idempotencyKey'])
     .index('by_request', ['requestId'])
     .index('by_delivery_status', ['delivery.status']),
+  // Failed n8n runs, written by the error workflow. Codes and names only: no payloads or messages.
+  workflowFailures: defineTable({
+    executionId: v.string(),
+    workflowName: v.string(),
+    failedNode: v.string(),
+    errorCode: literals(WORKFLOW_ERROR_CODES),
+    occurredAt: v.number(),
+  }).index('by_execution', ['executionId']),
 });
