@@ -1,10 +1,5 @@
-import type { FunctionReturnType } from 'convex/server';
-import type { api } from '@/convex/_generated/api';
 import type { LoanPhase } from '@/convex/model/requests';
-
-type DeliveryStatus = FunctionReturnType<
-  typeof api.admin.listLoans
->['page'][number]['lastDeliveryStatus'];
+import type { AdminLoan } from './admin-loans-table';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline';
 
@@ -19,7 +14,7 @@ export const LOAN_PHASE_BADGES: Readonly<
 };
 
 /** The latest notification's delivery status, in words. `none` means nothing was sent yet. */
-export const DELIVERY_LABELS: Readonly<Record<DeliveryStatus, string>> = {
+export const DELIVERY_LABELS: Readonly<Record<AdminLoan['lastDeliveryStatus'], string>> = {
   none: 'None yet',
   queued: 'Queued',
   claimed: 'Sending',

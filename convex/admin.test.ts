@@ -201,8 +201,9 @@ describe('admin.listLoans', () => {
   test('given returned loans, should list the latest ended first, each as returned', async () => {
     const s = await setup();
     const returned = { status: 'returned', approvedAt: 0, returnedAt: 0 } as const;
+    // Inserted first and starting earliest, so only end-date order puts it first.
+    const newer = await insertRequest(s, { from: -30, to: -8, state: returned });
     const older = await insertRequest(s, { from: -22, to: -20, state: returned });
-    const newer = await insertRequest(s, { from: -9, to: -8, state: returned });
 
     const actual = (
       await s.admin.as.query(api.admin.listLoans, {

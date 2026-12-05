@@ -180,7 +180,6 @@ export const LOAN_STATUSES = ['approved', 'returned'] as const;
 
 export type LoanStatus = (typeof LOAN_STATUSES)[number];
 
-/** True for a stored loan status. */
 export const isLoanStatus = (value: string): value is LoanStatus =>
   (LOAN_STATUSES as readonly string[]).includes(value);
 
