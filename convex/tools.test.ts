@@ -299,6 +299,7 @@ describe('tools.create', () => {
   test('given 20 tools in an hour, should refuse the 21st with RATE_LIMITED but not limit other users', async () => {
     const t = createTest();
     const alice = await signIn(t, ALICE);
+    const bob = await signIn(t, BOB);
     const outcomes = await Array.from({ length: 21 }).reduce<Promise<readonly string[]>>(
       async (previous) => [
         ...(await previous),
@@ -308,10 +309,11 @@ describe('tools.create', () => {
     );
 
     const actual = {
-      allowed: outcomes.filter((o) => o === 'allowed').length,
+      allowed: outcomes.filter((outcome) => outcome === 'allowed').length,
       last: outcomes.at(-1),
+      otherUser: await outcomeOf(bob.as.mutation(api.tools.create, TOOL)),
     };
-    const expected = { allowed: 20, last: 'RATE_LIMITED' };
+    const expected = { allowed: 20, last: 'RATE_LIMITED', otherUser: 'allowed' };
 
     expect(actual).toEqual(expected);
   });
@@ -523,8 +525,49 @@ describe('signed-in list paging', () => {
     });
 
     const actual = { size: page.length, first: page[0]?.name };
-    const expected = { size: 50, first: 'Tool 54' };
+    const expected = { size: PAGE_SIZE_MAX, first: `Tool ${String(PAGE_SIZE_MAX + 4)}` };
 
     expect(actual).toEqual(expected);
+  });
+});
+
+describe('availability with many started loans', () => {
+  test.each([
+    ['eleven unreturned past loans and one today', 'approved', 'overdue'],
+    ['eleven returned past loans and one today', 'returned', 'on_loan'],
+  ] as const)('given %s, should still answer, with %s', async (_label, earlierStatus, expected) => {
+    const asOf = '2027-01-12';
+    const t = createTest();
+    const alice = await signIn(t, ALICE);
+    const bob = await signIn(t, BOB);
+    const toolId = await insertTool(t, { ownerId: alice.userId });
+    // Twelve back-to-back one-day loans from 2027-01-01; the last one is today.
+    await t.run((ctx) =>
+      Promise.all(
+        Array.from({ length: 12 }, (_, index) => {
+          const day = `2027-01-${String(index + 1).padStart(2, '0')}`;
+          return ctx.db.insert('borrowRequests', {
+            toolId,
+            ownerId: alice.userId,
+            borrowerId: bob.userId,
+            startDate: day,
+            endDate: day,
+            state:
+              index < 11 && earlierStatus === 'returned'
+                ? { status: 'returned', approvedAt: 0, returnedAt: 0 }
+                : { status: 'approved', approvedAt: 0 },
+          });
+        }),
+      ),
+    );
+
+    const [listed] = (await bob.as.query(api.tools.list, { asOf, paginationOpts: PAGE })).page;
+
+    const actual = {
+      availability: listed?.availability,
+      publicCount: (await t.query(api.tools.listPublic, { asOf })).tools.length,
+    };
+
+    expect(actual).toEqual({ availability: expected, publicCount: 0 });
   });
 });

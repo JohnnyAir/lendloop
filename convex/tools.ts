@@ -57,10 +57,14 @@ const listedTools = (ctx: QueryCtx, { category }: Readonly<{ category?: Category
 
 const clampPage = <T extends Readonly<{ numItems: number }>>(paginationOpts: T): T => ({
   ...paginationOpts,
-  numItems: Math.min(paginationOpts.numItems, PAGE_SIZE_MAX),
+  // Whole items between 1 and the maximum, whatever the client sent.
+  numItems: Math.min(Math.max(Math.trunc(paginationOpts.numItems) || 1, 1), PAGE_SIZE_MAX),
 });
 
-const withAvailability = (ctx: QueryCtx, tools: readonly Doc<'tools'>[], asOf: IsoDate) =>
+const withAvailability = (
+  ctx: QueryCtx,
+  { tools, asOf }: Readonly<{ tools: readonly Doc<'tools'>[]; asOf: IsoDate }>,
+) =>
   Promise.all(
     tools.map(async (tool) => ({
       tool,
@@ -82,7 +86,7 @@ export const listPublic = publicQuery({
   handler: async (ctx, args) => {
     const asOf = requireIsoDate(args.asOf);
     const scanned = await listedTools(ctx).take(PUBLIC_SCAN_MAX + 1);
-    const checked = await withAvailability(ctx, scanned.slice(0, PUBLIC_SCAN_MAX), asOf);
+    const checked = await withAvailability(ctx, { tools: scanned.slice(0, PUBLIC_SCAN_MAX), asOf });
     const available = checked.filter(({ availability }) => availability === 'available');
     return {
       tools: available
@@ -131,7 +135,7 @@ export const list = userQuery({
   handler: async (ctx, { category, paginationOpts, ...args }) => {
     const asOf = requireIsoDate(args.asOf);
     const result = await listedTools(ctx, { category }).paginate(clampPage(paginationOpts));
-    const checked = await withAvailability(ctx, result.page, asOf);
+    const checked = await withAvailability(ctx, { tools: result.page, asOf });
     const page = await Promise.all(
       checked.map(async (entry) => {
         const owner = await ctx.db.get('users', entry.tool.ownerId);
@@ -161,7 +165,7 @@ export const listMine = userQuery({
       )
       .order('desc')
       .paginate(clampPage(paginationOpts));
-    const checked = await withAvailability(ctx, result.page, asOf);
+    const checked = await withAvailability(ctx, { tools: result.page, asOf });
     return { ...result, page: checked.map(toToolSummary) };
   },
 });

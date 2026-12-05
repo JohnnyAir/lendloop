@@ -404,8 +404,8 @@ accepted.
 
 `listPublic` is anonymous, so its cost is bounded per call rather than per
 caller: one index range over the newest 300 listed tools, plus one small index
-read per tool for the loans that have started by `asOf` (at most one, since
-loans cannot overlap). Varying `asOf` defeats Convex's query cache, so a
+read per tool for the earliest approved loan that has started by `asOf`
+(approved loans never overlap, so it is also the one with the earliest end). Varying `asOf` defeats Convex's query cache, so a
 caller can repeat that bounded work; this is accepted and left to Convex's
 platform limits. Signed-in lists clamp their page size to 50.
 
