@@ -48,15 +48,17 @@ Clerk development instance.
 
 4. **Fill in the rest of `.env.local`.** Set `NEXT_PUBLIC_CONVEX_URL` to
    `http://127.0.0.1:3210`, and add the Clerk publishable and secret keys.
-   Then connect Convex to Clerk (see [Clerk](#clerk) below):
+   Then create the Convex variables file and connect Convex to Clerk (see
+   [Clerk](#clerk) below) by setting `CLERK_JWT_ISSUER_DOMAIN` in it:
 
    ```bash
-   npx convex env set CLERK_JWT_ISSUER_DOMAIN https://<your-instance>.clerk.accounts.dev
+   cp .env.convex.example .env.convex.local
    ```
 
-5. **Run the app.** `npm run dev` runs `convex dev`, which pushes the
-   functions and regenerates `convex/_generated`, and starts Next.js on
-   <http://localhost:3000> once the first push succeeds.
+5. **Run the app.** `npm run dev` first copies `.env.convex.local` to the
+   Convex deployment (see [Convex variables](#convex-variables)). It then runs
+   `convex dev`, which pushes the functions and regenerates `convex/_generated`,
+   and starts Next.js on <http://localhost:3000> once the first push succeeds.
 
 | Service          | URL                     | Notes                                   |
 | ---------------- | ----------------------- | --------------------------------------- |
@@ -110,10 +112,11 @@ The change applies on the next call: admin checks read the row every time.
 
 `npm run seed` fills a development deployment with realistic neighbours, tools
 and requests generated with [Faker](https://fakerjs.dev). Opt the deployment in
-first; the seed mutation refuses on any deployment that has not:
+first with `LENDLOOP_SEED_ENABLED=true` in `.env.convex.local` and
+`npm run env:convex`; the seed mutation refuses on any deployment that has not:
 
 ```bash
-npx convex env set LENDLOOP_SEED_ENABLED true
+npm run env:convex
 npm run seed                          # 24 users, Faker seed 42
 npm run seed -- --users 60 --seed 7   # 5 to 100 users, any seed
 ```
@@ -159,7 +162,38 @@ reach a container on your machine.
 
 Convex reads its variables only in `convex/env.ts`. A missing or invalid value
 fails closed with an error that names the variable and never shows its value.
-Set them with `npx convex env set <NAME> <value>`.
+
+### Convex variables
+
+Convex functions run on the Convex backend, so they read variables stored on
+the deployment, not files in this folder. For development, keep them in
+`.env.convex.local` (git-ignored; start from `.env.convex.example`), and
+`npm run dev` copies them to the deployment before it starts. Run
+`npm run env:convex` to sync without starting the app. It prints names, never
+values:
+
+```text
+Convex env: synced CLERK_JWT_ISSUER_DOMAIN, CONVEX_WEBHOOK_SECRET, N8N_REQUEST_WEBHOOK_URL, N8N_WEBHOOK_SECRET from .env.convex.local
+  set on the deployment but not in .env.convex.local: OLD_FLAG
+```
+
+It also reports required variables the deployment lacks, blank entries the
+deployment still has (a blank value is skipped, never cleared; use
+`npx convex env remove <NAME>`), names no Convex function reads (usually a
+typo, and never copied), and HMAC secrets that differ from the copies n8n reads
+in `.env.local`. Changes made while `npm run dev` runs take effect on the next
+`npm run env:convex`.
+
+The sync needs the deployment to be reachable, so start the stack first; if
+the Convex CLI fails, it says which names were not synced and `npm run dev`
+stops. It only syncs a target labelled for development, as the Convex CLI
+writes them: a self-hosted backend on `localhost`, `127.0.0.1` or `[::1]`, or a
+`dev:`, `local:` or `anonymous:anonymous-` deployment or deploy key. Anything
+else, including a production key in `.env` or the shell, or a target line the
+script cannot parse, is refused before any change. The label is trusted: a
+loopback port-forward to a remote backend, or a hand-edited `dev:` pin naming
+a production deployment, is not detected. Set production variables in the Convex dashboard
+or with `npx convex env set --prod`.
 
 ## Development
 
@@ -277,16 +311,16 @@ Convex's retry then gets `busy` until the run completes or its lease expires.
 **Set up n8n locally** (once, after `npm run dev:stack`):
 
 1. Generate the two HMAC secrets, put them in `.env.local` as
-   `N8N_WEBHOOK_SECRET` and `CONVEX_WEBHOOK_SECRET`, restart the stack, and set
-   the same values in Convex:
+   `N8N_WEBHOOK_SECRET` and `CONVEX_WEBHOOK_SECRET`, and restart the stack.
+   Put the same values in `.env.convex.local`, with
+   `N8N_REQUEST_WEBHOOK_URL=http://n8n:5678/webhook/request-notification`, and
+   sync them:
 
    ```bash
    openssl rand -hex 32   # N8N_WEBHOOK_SECRET
    openssl rand -hex 32   # CONVEX_WEBHOOK_SECRET
    npm run dev:stack
-   npx convex env set N8N_WEBHOOK_SECRET <value>
-   npx convex env set CONVEX_WEBHOOK_SECRET <value>
-   npx convex env set N8N_REQUEST_WEBHOOK_URL http://n8n:5678/webhook/request-notification
+   npm run env:convex
    ```
 
 2. In n8n (<http://127.0.0.1:5678>), create an **SMTP** credential named

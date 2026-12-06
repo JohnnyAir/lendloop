@@ -64,6 +64,7 @@ convex/
 n8n/workflows/       exported workflow JSON (no secrets, no pinData); n8n/workflows.test.ts runs their Code nodes
 scripts/quality/     the quality:agent gate runner and guards
 scripts/seed/        `npm run seed`: Faker dev data for convex/seed.ts (opt-in per deployment)
+scripts/env/         `npm run env:convex`: syncs .env.convex.local to the dev deployment (runs before `npm run dev`)
 docker-compose.yml   local stack: self-hosted Convex, dashboard, n8n, Mailpit
 ```
 
