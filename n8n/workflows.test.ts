@@ -1,24 +1,40 @@
 /**
- * Runs the Code nodes of the exported workflows with n8n's globals stubbed, so the signing and
- * verification that n8n performs are checked against the same shared vectors as Convex.
+ * Runs the Code nodes of the exported workflows with n8n's globals stubbed, and checks what they
+ * sign and verify with Convex's own signing code (itself pinned to the shared vectors), body
+ * parsers and routes.
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { NOTIFICATION_TYPES } from '../convex/model/notifications.ts';
+import { CANCEL_REASONS, DECLINE_REASONS } from '../convex/model/requests.ts';
+import { signRequest, verifyRequest } from '../convex/model/signing.ts';
 import SHARED from '../convex/model/signing.vectors.json' with { type: 'json' };
+import {
+  parseClaimBody,
+  parseCompleteBody,
+  parseOverdueLoansBody,
+  parseWorkflowFailureBody,
+} from '../convex/model/webhooks.ts';
 
 type Node = Readonly<{
   name: string;
   type: string;
   parameters: Readonly<Record<string, unknown>>;
   retryOnFail?: boolean;
+  onError?: string;
   credentials?: Readonly<Record<string, unknown>>;
 }>;
+
+type Connections = Readonly<
+  Record<string, Readonly<{ main: readonly (readonly Readonly<{ node: string }>[])[] }>>
+>;
 
 type Workflow = Readonly<{
   id: string;
   name: string;
   nodes: readonly Node[];
+  connections: Connections;
   settings: Readonly<{ errorWorkflow?: string; timezone?: string }>;
 }>;
 
@@ -29,8 +45,13 @@ const readWorkflow = (name: string): Workflow =>
 
 const NOTIFICATION = readWorkflow('request-notification');
 const REMINDERS = readWorkflow('overdue-reminders');
+const REMINDER_SEND = readWorkflow('overdue-reminder-send');
 const ERRORS = readWorkflow('error-handler');
-const WORKFLOWS = [NOTIFICATION, REMINDERS, ERRORS];
+const WORKFLOWS = [NOTIFICATION, REMINDERS, REMINDER_SEND, ERRORS];
+
+/** The nodes each output of a node leads to, by output index. */
+const outputsOf = (workflow: Workflow, nodeName: string): readonly (readonly string[])[] =>
+  (workflow.connections[nodeName]?.main ?? []).map((targets) => targets.map(({ node }) => node));
 
 const codeOf = (workflow: Workflow, nodeName: string): string => {
   const node = workflow.nodes.find(({ name }) => name === nodeName);
@@ -45,7 +66,7 @@ type Context = Readonly<{
   env?: Readonly<Record<string, string>>;
   input?: readonly Item[];
   nodes?: Readonly<Record<string, Item>>;
-  binary?: Uint8Array;
+  binary?: Uint8Array | null;
 }>;
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function -- the constructor of async functions
@@ -69,70 +90,128 @@ const runCode = (code: string, { env = {}, input = [], nodes = {}, binary }: Con
     if (item === undefined) throw new Error(`No node output for "${name}"`);
     return { first: () => item, item };
   };
+  // n8n keeps a raw request body as the binary property `data`; null means it kept none.
+  const withBinary = binary === null ? first : { ...first, binary: { data: {} } };
   return fn.call(
     self,
     nodeRequire,
     env,
-    { first: () => first, item: first, all: () => input },
+    { first: () => withBinary, item: withBinary, all: () => input },
     first.json,
     $,
   );
 };
 
-const [TO_CONVEX, TO_N8N] = SHARED.vectors;
-if (TO_CONVEX === undefined || TO_N8N === undefined) throw new Error('Missing shared vectors');
+// The vector secret is public and deliberately shorter than the 64 characters Convex and n8n
+// require, so it can never work in a deployment. Code nodes run with this long test secret and
+// are checked against signRequest / verifyRequest, which signing.test.ts pins to the vectors.
+const TEST_SECRET = 'test-only-secret-'.padEnd(64, 'z');
+const NOW_SECONDS = 1_800_000_000;
 
-const LONG_SECRET = SHARED.secret;
+const PAYLOAD = {
+  eventKey: 'notify:r1:approved',
+  type: 'request.approved',
+  recipient: { email: 'bob@example.com', firstName: 'Bob' },
+  tool: { name: 'Débroussailleuse ✓' },
+  dates: { start: '2027-01-10', end: '2027-01-12' },
+};
+const PAYLOAD_TEXT = JSON.stringify(PAYLOAD);
+const WEBHOOK_PATH = '/webhook/request-notification';
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(NOW_SECONDS * 1000);
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('request-notification "Verify signature"', () => {
-  const verify = ({
-    timestamp = TO_N8N.timestamp,
-    signature = TO_N8N.signature,
-    body = TO_N8N.body,
-    secret = LONG_SECRET,
-  } = {}) =>
-    runCode(codeOf(NOTIFICATION, 'Verify signature'), {
+  const signed = (
+    { body = PAYLOAD_TEXT, path = WEBHOOK_PATH, secret = TEST_SECRET } = {} as Readonly<{
+      body?: string;
+      path?: string;
+      secret?: string;
+    }>,
+  ) =>
+    signRequest({
+      secret,
+      now: NOW_SECONDS * 1000,
+      method: 'POST',
+      path,
+      body: new TextEncoder().encode(body),
+    });
+
+  const verify = async ({
+    headers,
+    body = PAYLOAD_TEXT,
+    secret = TEST_SECRET,
+    binary,
+  }: Readonly<{
+    headers?: Readonly<Record<string, string | undefined>>;
+    body?: string;
+    secret?: string;
+    binary?: null;
+  }> = {}) => {
+    const { timestamp, signature } = await signed();
+    return runCode(codeOf(NOTIFICATION, 'Verify signature'), {
       env: { N8N_WEBHOOK_SECRET: secret },
       input: [
         {
           json: {
-            headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+            headers: {
+              'x-lendloop-timestamp': timestamp,
+              'x-lendloop-signature': signature,
+              ...headers,
+            },
           },
         },
       ],
-      binary: new TextEncoder().encode(body),
+      binary: binary === null ? null : new TextEncoder().encode(body),
     });
+  };
 
-  test('given the shared vector, should accept it and pass the payload on', async () => {
-    vi.setSystemTime(Number(TO_N8N.timestamp) * 1000);
-
+  test('given a body Convex signed, should accept it and pass the payload on', async () => {
     const actual = await verify();
-    const expected = [{ json: { valid: true, payload: JSON.parse(TO_N8N.body) as unknown } }];
+    const expected = [{ json: { valid: true, payload: PAYLOAD } }];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the shared Convex-to-n8n vector, should agree with Convex on its signature', async () => {
+    const [, toN8n] = SHARED.vectors;
+
+    const actual = await signRequest({
+      secret: SHARED.secret,
+      now: Number(toN8n?.timestamp) * 1000,
+      method: 'POST',
+      path: WEBHOOK_PATH,
+      body: new TextEncoder().encode(toN8n?.body),
+    });
+    const expected = { timestamp: toN8n?.timestamp, signature: toN8n?.signature };
 
     expect(actual).toEqual(expected);
   });
 
   test.each([
-    ['a tampered body', { body: TO_N8N.body.replace('Bob', 'Eve') }, 'mismatch'],
+    ['a tampered body', { body: PAYLOAD_TEXT.replace('Bob', 'Eve') }, 'mismatch'],
     ['a wrong secret', { secret: 'x'.repeat(64) }, 'mismatch'],
-    ['a signature for the Convex path', { signature: TO_CONVEX.signature }, 'mismatch'],
-    ['a missing signature', { signature: null as unknown as string }, 'missing_header'],
-    ['a decimal timestamp', { timestamp: `${TO_N8N.timestamp}.0` }, 'malformed_timestamp'],
+    ['a missing signature', { headers: { 'x-lendloop-signature': undefined } }, 'missing_header'],
+    [
+      'a decimal timestamp',
+      { headers: { 'x-lendloop-timestamp': `${String(NOW_SECONDS)}.0` } },
+      'malformed_timestamp',
+    ],
     [
       'an upper-case signature',
-      { signature: TO_N8N.signature.toUpperCase() },
+      { headers: { 'x-lendloop-signature': `v1=${'A'.repeat(64)}` } },
       'malformed_signature',
     ],
-  ])('given %s, should reject it without throwing', async (_label, overrides, reason) => {
-    vi.setSystemTime(Number(TO_N8N.timestamp) * 1000);
+    ['no raw body (a multipart request)', { binary: null }, 'missing_body'],
+  ] as const)('given %s, should reject it without throwing', async (_label, overrides, reason) => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
     const actual = await verify(overrides);
     const expected = [{ json: { valid: false, reason } }];
@@ -140,56 +219,259 @@ describe('request-notification "Verify signature"', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a signature 6 minutes old, should reject it as stale', async () => {
-    vi.setSystemTime((Number(TO_N8N.timestamp) + 360) * 1000);
+  test('given a signature for another path, should reject it', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const other = await signed({ path: '/n8n/deliveries/claim' });
 
-    const actual = await verify();
+    const actual = await verify({ headers: { 'x-lendloop-signature': other.signature } });
+    const expected = [{ json: { valid: false, reason: 'mismatch' } }];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a rejected request, should log only the reason code', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    await verify({ body: PAYLOAD_TEXT.replace('Bob', 'Eve') });
+    const actual = log.mock.calls;
+    const expected = [[JSON.stringify({ event: 'webhook_rejected', reason: 'mismatch' })]];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a signature 6 minutes old, should reject it as stale', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { timestamp, signature } = await signed();
+    vi.setSystemTime((NOW_SECONDS + 360) * 1000);
+
+    const actual = await verify({
+      headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+    });
     const expected = [{ json: { valid: false, reason: 'stale_timestamp' } }];
 
     expect(actual).toEqual(expected);
   });
 
-  test('given a short secret in the environment, should fail loudly', async () => {
-    vi.setSystemTime(Number(TO_N8N.timestamp) * 1000);
+  test('given a signed body that breaks the payload contract, should fail loudly', async () => {
+    const body = JSON.stringify({ ...PAYLOAD, dates: undefined });
+    const { timestamp, signature } = await signed({ body });
 
-    const actual = verify({ secret: 'short' });
+    const actual = verify({
+      body,
+      headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+    });
+
+    await expect(actual).rejects.toThrow('Notification payload does not match the contract');
+  });
+
+  test.each([
+    ['a short secret', 'short'],
+    ['the public vector secret', SHARED.secret],
+  ])('given %s in the environment, should fail loudly', async (_label, secret) => {
+    const actual = verify({ secret });
 
     await expect(actual).rejects.toThrow('The notification webhook secret is not configured');
   });
 });
 
-describe('signing requests to Convex', () => {
-  test('given the shared vector, should produce its exact body, timestamp and signature', async () => {
-    vi.setSystemTime(Number(TO_CONVEX.timestamp) * 1000);
-    const loan = { requestId: 'jd7abc', toolName: 'Drill' };
+const ROUTES = [
+  ...readFileSync(new URL('../convex/http.ts', import.meta.url), 'utf8').matchAll(
+    /http\.route\(\{ path: '([^']+)'/g,
+  ),
+].map(([, path]) => path);
 
-    const actual = await runCode(codeOf(REMINDERS, 'Sign reminder claim'), {
-      env: { CONVEX_WEBHOOK_SECRET: LONG_SECRET },
-      input: [{ json: loan }],
-    });
-    const expected = {
-      json: {
-        body: TO_CONVEX.body,
-        timestamp: TO_CONVEX.timestamp,
-        signature: TO_CONVEX.signature,
-        loan,
+const PARSERS: Readonly<Record<string, (value: unknown) => unknown>> = {
+  '/n8n/deliveries/claim': parseClaimBody,
+  '/n8n/deliveries/complete': parseCompleteBody,
+  '/n8n/overdue-loans': parseOverdueLoansBody,
+  '/n8n/workflow-failures': parseWorkflowFailureBody,
+};
+
+const LOAN = {
+  requestId: 'jd7abc',
+  borrower: { email: 'bob@example.com', firstName: 'Bob' },
+  toolName: 'Drill',
+  dueDate: '2027-01-08',
+  daysOverdue: 2,
+};
+const FAILURE = {
+  executionId: '231',
+  workflowName: 'request-notification',
+  failedNode: 'Send email',
+  errorCode: 'SMTP_FAILED',
+};
+
+/** Every node that signs a request to Convex, with the n8n data it reads. */
+const SIGNERS = {
+  'request-notification': {
+    workflow: NOTIFICATION,
+    nodes: {
+      'Sign claim': { nodes: { 'Verify signature': { json: { valid: true, payload: PAYLOAD } } } },
+      'Sign completion': {
+        nodes: { 'Verify signature': { json: { valid: true, payload: PAYLOAD } } },
       },
+    },
+  },
+  'overdue-reminders': {
+    workflow: REMINDERS,
+    nodes: { 'Sign page request': { input: [{ json: { nextCursor: 'page-2' } }] } },
+  },
+  'overdue-reminder-send': {
+    workflow: REMINDER_SEND,
+    nodes: {
+      'Sign reminder claim': { input: [{ json: LOAN }] },
+      'Sign reminder completion': {
+        nodes: { 'Render reminder': { json: { eventKey: 'reminder:jd7abc:2027-01-10' } } },
+      },
+    },
+  },
+  'error-handler': {
+    workflow: ERRORS,
+    nodes: { 'Sign failure report': { nodes: { 'Classify failure': { json: FAILURE } } } },
+  },
+} satisfies Readonly<
+  Record<string, Readonly<{ workflow: Workflow; nodes: Readonly<Record<string, Context>> }>>
+>;
+
+const SIGNER_ROWS = Object.entries(SIGNERS).flatMap(([workflowName, { workflow, nodes }]) =>
+  Object.entries(nodes).map(([node, context]) => [workflowName, node, workflow, context] as const),
+);
+
+/** The Convex path of the HTTP node a signing node feeds. */
+const targetPath = (workflow: Workflow, signer: string): string => {
+  const [next] = outputsOf(workflow, signer)[0] ?? [];
+  const url = workflow.nodes.find(({ name }) => name === next)?.parameters.url;
+  return typeof url === 'string' ? url.replace('={{ $env.CONVEX_SITE_URL }}', '') : '';
+};
+
+describe('signing requests to Convex', () => {
+  test('given the shared n8n-to-Convex vector, should agree with Convex on its signature', async () => {
+    const [toConvex] = SHARED.vectors;
+
+    const actual = await signRequest({
+      secret: SHARED.secret,
+      now: Number(toConvex?.timestamp) * 1000,
+      method: 'POST',
+      path: toConvex?.path ?? '',
+      body: new TextEncoder().encode(toConvex?.body),
+    });
+    const expected = { timestamp: toConvex?.timestamp, signature: toConvex?.signature };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test.each(SIGNER_ROWS)(
+    'given %s "%s", should sign a body Convex verifies and parses for the route it calls',
+    async (_name, node, workflow, context) => {
+      const path = targetPath(workflow, node);
+      const result = (await runCode(codeOf(workflow, node), {
+        ...context,
+        env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
+      })) as Item | readonly Item[];
+      const json = (Array.isArray(result) ? result[0] : result)?.json ?? {};
+      const body = String(json.body);
+
+      const actual = {
+        routed: ROUTES.includes(path),
+        verified: await verifyRequest({
+          secret: TEST_SECRET,
+          now: NOW_SECONDS * 1000,
+          headers: { timestamp: String(json.timestamp), signature: String(json.signature) },
+          method: 'POST',
+          path,
+          body: new TextEncoder().encode(body),
+        }),
+        parsed: PARSERS[path]?.(JSON.parse(body)) !== null,
+      };
+      const expected = { routed: true, verified: { ok: true }, parsed: true };
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  test.each(SIGNER_ROWS)(
+    'given %s "%s" without a long secret, should fail loudly',
+    async (_name, node, workflow) => {
+      const actual = runCode(codeOf(workflow, node), { env: { CONVEX_WEBHOOK_SECRET: 'short' } });
+
+      await expect(actual).rejects.toThrow('CONVEX_WEBHOOK_SECRET is not configured');
+    },
+  );
+
+  test('given the reminder claim, should sign exactly the loan id and keep the loan for later nodes', async () => {
+    const result = (await runCode(codeOf(REMINDER_SEND, 'Sign reminder claim'), {
+      env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
+      input: [{ json: LOAN }],
+    })) as Item;
+
+    const actual = { body: result.json.body, loan: result.json.loan };
+    const expected = {
+      body: JSON.stringify({ kind: 'overdue_reminder', requestId: 'jd7abc' }),
+      loan: LOAN,
     };
 
     expect(actual).toEqual(expected);
   });
 
-  test.each([
-    [NOTIFICATION, 'Sign claim'],
-    [NOTIFICATION, 'Sign completion'],
-    [REMINDERS, 'Sign page request'],
-    [REMINDERS, 'Sign reminder claim'],
-    [REMINDERS, 'Sign reminder completion'],
-    [ERRORS, 'Sign failure report'],
-  ])('given %s "%s" without a long secret, should fail loudly', async (workflow, node) => {
-    const actual = runCode(codeOf(workflow, node), { env: { CONVEX_WEBHOOK_SECRET: 'short' } });
+  test('given the first page, should ask for it with a null cursor', async () => {
+    const result = (await runCode(codeOf(REMINDERS, 'Sign page request'), {
+      env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
+      input: [{ json: {} }],
+    })) as readonly Item[];
 
-    await expect(actual).rejects.toThrow('CONVEX_WEBHOOK_SECRET is not configured');
+    const actual = result[0]?.json.body;
+    const expected = JSON.stringify({ cursor: null });
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('workflow wiring', () => {
+  test.each([
+    [NOTIFICATION, 'Signature valid?', [['Sign claim'], ['Respond 401']]],
+    [
+      NOTIFICATION,
+      'Claim decision',
+      [['Render email'], ['Respond 200 skipped'], ['Respond 503 busy']],
+    ],
+    [NOTIFICATION, 'Convex: complete', [['Respond 200 sent']]],
+    [REMINDERS, 'Convex: overdue loans', [['Split loans', 'More pages?']]],
+    [REMINDERS, 'More pages?', [['Sign page request']]],
+    [REMINDERS, 'Split loans', [['Send each reminder']]],
+    [REMINDER_SEND, 'Claimed?', [['Render reminder']]],
+    [ERRORS, 'Classify failure', [['Send operator alert']]],
+    [ERRORS, 'Send operator alert', [['Sign failure report'], ['Sign failure report']]],
+  ] as const)('given %s "%s", should lead to the expected nodes', (workflow, node, outputs) => {
+    const actual = outputsOf(workflow, node);
+    const expected = outputs;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the daily run, should start one reminder run per loan without waiting for it', () => {
+    const node = REMINDERS.nodes.find(({ name }) => name === 'Send each reminder');
+
+    const actual = {
+      workflowId: node?.parameters.workflowId,
+      mode: node?.parameters.mode,
+      options: node?.parameters.options,
+    };
+    const expected = {
+      workflowId: { __rl: true, value: REMINDER_SEND.id, mode: 'id' },
+      mode: 'each',
+      options: { waitForSubWorkflow: false },
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the operator alert, should pass failures on to the Convex record', () => {
+    const node = ERRORS.nodes.find(({ name }) => name === 'Send operator alert');
+
+    const actual = node?.onError;
+    const expected = 'continueErrorOutput';
+
+    expect(actual).toEqual(expected);
   });
 });
 
@@ -199,16 +481,10 @@ describe('request-notification "Render email"', () => {
       nodes: { 'Verify signature': { json: { valid: true, payload } } },
     });
 
-  const PAYLOAD = {
-    eventKey: 'notify:r1:approved',
-    type: 'request.approved',
-    recipient: { email: 'bob@example.com', firstName: 'Bob' },
-    tool: { name: '<b>x</b><a href=//e>y</a>' },
-    dates: { start: '2027-01-10', end: '2027-01-12' },
-  };
+  const MARKUP = { ...PAYLOAD, tool: { name: '<b>x</b><a href=//e>y</a>' } };
 
   test('given a tool name with markup, should keep it as literal plain text', async () => {
-    const actual = await render(PAYLOAD);
+    const actual = await render(MARKUP);
     const expected = [
       {
         json: {
@@ -224,32 +500,68 @@ describe('request-notification "Render email"', () => {
     expect(actual).toEqual(expected);
   });
 
-  test.each([
-    ['request.created', undefined],
-    ['request.approved', undefined],
-    ['request.declined', 'owner'],
-    ['request.declined', 'overlap'],
-    ['request.cancelled', 'borrower'],
-    ['request.cancelled', 'listing_removed'],
-    ['request.cancelled', 'expired'],
-    ['request.returned', undefined],
-  ])('given %s with reason %s, should have a template', async (type, reason) => {
-    const result = (await render({
-      ...PAYLOAD,
-      type,
-      ...(reason === undefined ? {} : { reason }),
-    })) as readonly Item[];
+  // Built from the Convex constants, so a new type or reason fails here until it has a template.
+  const SUBJECTS: Readonly<Record<string, string>> = {
+    'request.created': 'New request to borrow your Drill',
+    'request.approved': 'Approved: Drill',
+    'request.declined:owner': 'Declined: Drill',
+    'request.declined:overlap': 'Declined: Drill',
+    'request.cancelled:borrower': 'Request cancelled: Drill',
+    'request.cancelled:listing_removed': 'Cancelled: Drill',
+    'request.cancelled:expired': 'Expired: Drill',
+    'request.returned': 'Returned: Drill',
+  };
+  const WITH_REASONS: Readonly<Record<string, readonly string[]>> = {
+    'request.declined': DECLINE_REASONS,
+    'request.cancelled': CANCEL_REASONS,
+  };
+  const TEMPLATE_ROWS = NOTIFICATION_TYPES.flatMap((type) =>
+    (WITH_REASONS[type] ?? [undefined]).map((reason) => [type, reason] as const),
+  );
 
-    const actual = typeof result[0]?.json.subject;
-    const expected = 'string';
+  test.each(TEMPLATE_ROWS)(
+    'given %s with reason %s, should use its template',
+    async (type, reason) => {
+      const key = reason === undefined ? type : `${type}:${reason}`;
+      const result = (await render({
+        ...PAYLOAD,
+        type,
+        tool: { name: 'Drill' },
+        ...(reason === undefined ? {} : { reason }),
+      })) as readonly Item[];
 
-    expect(actual).toEqual(expected);
-  });
+      const actual = result[0]?.json.subject;
+      const expected = SUBJECTS[key];
+
+      expect(actual).toEqual(expected);
+    },
+  );
 
   test('given an unknown reason, should fail rather than send a wrong email', async () => {
     const actual = render({ ...PAYLOAD, type: 'request.declined', reason: 'other' });
 
     await expect(actual).rejects.toThrow('No email template for this notification');
+  });
+});
+
+describe('overdue-reminder-send "Render reminder"', () => {
+  test('given an overdue loan, should address the borrower in plain text', async () => {
+    const actual = await runCode(codeOf(REMINDER_SEND, 'Render reminder'), {
+      input: [{ json: { decision: 'proceed', eventKey: 'reminder:jd7abc:2027-01-10' } }],
+      nodes: { 'Sign reminder claim': { json: { loan: { ...LOAN, toolName: '<i>Drill</i>' } } } },
+    });
+    const expected = {
+      json: {
+        eventKey: 'reminder:jd7abc:2027-01-10',
+        to: 'bob@example.com',
+        subject: 'Reminder: please return the <i>Drill</i>',
+        text:
+          'Hi Bob,\n\nThe <i>Drill</i> you borrowed was due back on 2027-01-08, 2 days ago. ' +
+          'Please return it to the owner, who will mark it returned in LendLoop.\n\nLendLoop',
+      },
+    };
+
+    expect(actual).toEqual(expected);
   });
 });
 
@@ -262,6 +574,7 @@ describe('error-handler "Classify failure"', () => {
     ['n8n-nodes-base.httpRequest', 'CONVEX_HTTP_FAILED'],
     ['n8n-nodes-base.code', 'CODE_FAILED'],
     ['n8n-nodes-base.scheduleTrigger', 'TRIGGER_FAILED'],
+    ['n8n-nodes-base.executeWorkflowTrigger', 'TRIGGER_FAILED'],
     ['n8n-nodes-base.set', 'UNKNOWN'],
   ])('given a failed %s node, should report %s and no message', async (type, errorCode) => {
     const actual = await classify({
@@ -293,13 +606,13 @@ describe('error-handler "Classify failure"', () => {
       trigger: {
         error: { node: { name: 'Every day at 08:00', type: 'n8n-nodes-base.scheduleTrigger' } },
       },
-      workflow: { name: 'overdue-reminders\nInjected: yes' },
+      workflow: { name: 'overdue-reminders\nInjected:\u200b yes\u202e' },
     });
     const expected = [
       {
         json: {
           executionId: 'trigger-1800000000000',
-          workflowName: 'overdue-reminders Injected: yes',
+          workflowName: 'overdue-reminders Injected:  yes',
           failedNode: 'Every day at 08:00',
           errorCode: 'TRIGGER_FAILED',
         },
@@ -312,8 +625,10 @@ describe('error-handler "Classify failure"', () => {
 
 describe('workflow settings', () => {
   test('given the business workflows, should route failures to the error-handler workflow', () => {
-    const actual = [NOTIFICATION, REMINDERS].map(({ settings }) => settings.errorWorkflow);
-    const expected = [ERRORS.id, ERRORS.id];
+    const business = [NOTIFICATION, REMINDERS, REMINDER_SEND];
+
+    const actual = business.map(({ settings }) => settings.errorWorkflow);
+    const expected = business.map(() => ERRORS.id);
 
     expect(actual).toEqual(expected);
   });

@@ -26,7 +26,11 @@ import {
 import { CANCEL_REASONS, DECLINE_REASONS, selectRecipient } from './model/requests.ts';
 import { SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from './model/signing.ts';
 
-/** How long one webhook call may take, including n8n sending the email before it replies. */
+/**
+ * How long one webhook call may take, including n8n sending the email before it replies. A run
+ * with retries can take longer; the delivery lease (LEASE_MS), not this timeout, keeps a retry
+ * from sending twice.
+ */
 const WEBHOOK_TIMEOUT_MS = 30_000;
 
 /** Mirrors `NotificationPayload` in model/notifications.ts. */

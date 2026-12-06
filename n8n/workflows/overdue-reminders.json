@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Signs a request to Convex: HMAC-SHA256 over v1.<timestamp>.POST.<path>.<body>.\nconst crypto = require('crypto');\nconst SECRET = $env.CONVEX_WEBHOOK_SECRET;\nif (typeof SECRET !== 'string' || SECRET.length < 64) {\n  throw new Error('CONVEX_WEBHOOK_SECRET is not configured');\n}\n// The path is passed as segments, which keeps literals like the endpoint paths short.\nconst sign = (segments, payload) => {\n  const path = ['', ...segments].join('/');\n  const body = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const digest = crypto\n    .createHmac('sha256', SECRET)\n    .update(['v1', timestamp, 'POST', path, body].join('.'), 'utf8')\n    .digest('hex');\n  return { body, timestamp, signature: ['v1', digest].join('=') };\n};\n\n// The first page starts from the schedule (no cursor); later pages loop back with nextCursor.\nconst cursor = typeof $json.nextCursor === 'string' ? $json.nextCursor : null;\nreturn [{ json: sign(['n8n', 'overdue-loans'], { cursor }) }];"
+        "jsCode": "// Signs a request to Convex: HMAC-SHA256 over v1.<timestamp>.POST.<path>.<body>.\nconst crypto = require('crypto');\nconst SECRET = $env.CONVEX_WEBHOOK_SECRET;\nif (typeof SECRET !== 'string' || SECRET.length < 64) {\n  throw new Error('CONVEX_WEBHOOK_SECRET is not configured');\n}\n// The path is passed as segments, which keeps literals like the endpoint paths short.\nconst sign = (segments, payload) => {\n  const path = ['', ...segments].join('/');\n  const body = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const digest = crypto\n    .createHmac('sha256', SECRET)\n    .update(['v1', timestamp, 'POST', path, body].join('.'), 'utf8')\n    .digest('hex');\n  return { body, timestamp, signature: ['v1', digest].join('=') };\n};\n\n// The first page starts from the schedule (no cursor); later pages loop back with nextCursor.\nconst { nextCursor } = $input.first().json;\nconst cursor = typeof nextCursor === 'string' ? nextCursor : null;\nreturn [{ json: sign(['n8n', 'overdue-loans'], { cursor }) }];"
       },
       "id": "a06043bc-f4eb-59c2-84b9-734a3d5adef0",
       "name": "Sign page request",
@@ -82,6 +82,32 @@
     },
     {
       "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopRemindOne",
+          "mode": "id"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "7d208d66-cdd7-5833-8283-8cc260c628e1",
+      "name": "Send each reminder",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [880, -100]
+    },
+    {
+      "parameters": {
         "conditions": {
           "options": {
             "caseSensitive": true,
@@ -109,172 +135,6 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [660, 150]
-    },
-    {
-      "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "// Signs a request to Convex: HMAC-SHA256 over v1.<timestamp>.POST.<path>.<body>.\nconst crypto = require('crypto');\nconst SECRET = $env.CONVEX_WEBHOOK_SECRET;\nif (typeof SECRET !== 'string' || SECRET.length < 64) {\n  throw new Error('CONVEX_WEBHOOK_SECRET is not configured');\n}\n// The path is passed as segments, which keeps literals like the endpoint paths short.\nconst sign = (segments, payload) => {\n  const path = ['', ...segments].join('/');\n  const body = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const digest = crypto\n    .createHmac('sha256', SECRET)\n    .update(['v1', timestamp, 'POST', path, body].join('.'), 'utf8')\n    .digest('hex');\n  return { body, timestamp, signature: ['v1', digest].join('=') };\n};\n\nconst loan = $input.item.json;\nreturn {\n  json: {\n    ...sign(['n8n', 'deliveries', 'claim'], { kind: 'overdue_reminder', requestId: loan.requestId }),\n    loan,\n  },\n};"
-      },
-      "id": "7fbe2bc7-9dc5-5a23-b24a-28714880c9bd",
-      "name": "Sign reminder claim",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [880, -100]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/deliveries/claim",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "X-LendLoop-Timestamp",
-              "value": "={{ $json.timestamp }}"
-            },
-            {
-              "name": "X-LendLoop-Signature",
-              "value": "={{ $json.signature }}"
-            }
-          ]
-        },
-        "sendBody": true,
-        "contentType": "raw",
-        "rawContentType": "application/json",
-        "body": "={{ $json.body }}",
-        "options": {
-          "redirect": {
-            "redirect": {
-              "followRedirects": false
-            }
-          },
-          "timeout": 10000
-        }
-      },
-      "id": "3536725b-1681-521f-80df-df522f509c6b",
-      "name": "Convex: claim reminder",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [1100, -100],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "118bf7df-5a26-58c5-a7c0-e02eb04e9f4f",
-              "leftValue": "={{ $json.decision }}",
-              "rightValue": "proceed",
-              "operator": {
-                "type": "string",
-                "operation": "equals"
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "c595574a-5171-5998-8744-8922fe42e903",
-      "name": "Claimed?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [1320, -100]
-    },
-    {
-      "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "// Plain text only: the tool name and first name are user input and must never become markup.\nconst { loan } = $('Sign reminder claim').item.json;\nconst days = loan.daysOverdue === 1 ? '1 day' : `${loan.daysOverdue} days`;\nreturn {\n  json: {\n    eventKey: $input.item.json.eventKey,\n    to: loan.borrower.email,\n    subject: `Reminder: please return the ${loan.toolName}`,\n    text:\n      `Hi ${loan.borrower.firstName},\\n\\n` +\n      `The ${loan.toolName} you borrowed was due back on ${loan.dueDate}, ${days} ago. ` +\n      `Please return it to the owner, who will mark it returned in LendLoop.\\n\\nLendLoop`,\n  },\n};"
-      },
-      "id": "47a1648c-1c5f-58db-8d70-c2212a631b89",
-      "name": "Render reminder",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1540, -200]
-    },
-    {
-      "parameters": {
-        "fromEmail": "LendLoop <no-reply@lendloop.local>",
-        "toEmail": "={{ $json.to }}",
-        "subject": "={{ $json.subject }}",
-        "emailFormat": "text",
-        "text": "={{ $json.text }}",
-        "options": {
-          "appendAttribution": false
-        }
-      },
-      "id": "97de9a29-27fc-5b19-8ab1-ad47d60af616",
-      "name": "Send reminder email",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [1760, -200],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "smtp": {
-          "id": "lendloopSmtp0001",
-          "name": "LendLoop SMTP"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "// Signs a request to Convex: HMAC-SHA256 over v1.<timestamp>.POST.<path>.<body>.\nconst crypto = require('crypto');\nconst SECRET = $env.CONVEX_WEBHOOK_SECRET;\nif (typeof SECRET !== 'string' || SECRET.length < 64) {\n  throw new Error('CONVEX_WEBHOOK_SECRET is not configured');\n}\n// The path is passed as segments, which keeps literals like the endpoint paths short.\nconst sign = (segments, payload) => {\n  const path = ['', ...segments].join('/');\n  const body = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const digest = crypto\n    .createHmac('sha256', SECRET)\n    .update(['v1', timestamp, 'POST', path, body].join('.'), 'utf8')\n    .digest('hex');\n  return { body, timestamp, signature: ['v1', digest].join('=') };\n};\n\nconst { eventKey } = $('Render reminder').item.json;\nreturn { json: sign(['n8n', 'deliveries', 'complete'], { eventKey }) };"
-      },
-      "id": "ea1376bf-70bf-5d01-bc6f-4ef0a5c3828b",
-      "name": "Sign reminder completion",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1980, -200]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/deliveries/complete",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "X-LendLoop-Timestamp",
-              "value": "={{ $json.timestamp }}"
-            },
-            {
-              "name": "X-LendLoop-Signature",
-              "value": "={{ $json.signature }}"
-            }
-          ]
-        },
-        "sendBody": true,
-        "contentType": "raw",
-        "rawContentType": "application/json",
-        "body": "={{ $json.body }}",
-        "options": {
-          "redirect": {
-            "redirect": {
-              "followRedirects": false
-            }
-          },
-          "timeout": 10000
-        }
-      },
-      "id": "eb0733cf-0742-54de-9fe4-7ea35f2ccbd9",
-      "name": "Convex: complete reminder",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [2200, -200],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000
     }
   ],
   "connections": {
@@ -331,73 +191,7 @@
       "main": [
         [
           {
-            "node": "Sign reminder claim",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Sign reminder claim": {
-      "main": [
-        [
-          {
-            "node": "Convex: claim reminder",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Convex: claim reminder": {
-      "main": [
-        [
-          {
-            "node": "Claimed?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Claimed?": {
-      "main": [
-        [
-          {
-            "node": "Render reminder",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Render reminder": {
-      "main": [
-        [
-          {
-            "node": "Send reminder email",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Send reminder email": {
-      "main": [
-        [
-          {
-            "node": "Sign reminder completion",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Sign reminder completion": {
-      "main": [
-        [
-          {
-            "node": "Convex: complete reminder",
+            "node": "Send each reminder",
             "type": "main",
             "index": 0
           }

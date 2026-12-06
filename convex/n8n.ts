@@ -3,7 +3,8 @@
  * idempotency inside one transaction, so a retried call never creates a second record.
  */
 import { v, type Infer } from 'convex/values';
-import type { Doc } from './_generated/dataModel';
+import { internal } from './_generated/api';
+import type { Doc, Id } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import { N8N_RATE_LIMITS, tryRateLimit } from './lib/rateLimits.ts';
 import { toStoredRange } from './lib/requests.ts';
@@ -43,6 +44,17 @@ const findByKey = (ctx: MutationCtx, idempotencyKey: string) =>
     .withIndex('by_key', (q) => q.eq('idempotencyKey', idempotencyKey))
     .unique();
 
+/**
+ * Marks an overdue reminder failed when its lease runs out without a completion, so a run that
+ * stopped after its claim never leaves the reminder looking in progress. Request notifications
+ * get the same check from automation.deliver.
+ */
+const expireLease = (ctx: MutationCtx, eventId: Id<'automationEvents'>, leaseUntil: number) =>
+  ctx.scheduler.runAt(leaseUntil, internal.automation.recordFailure, {
+    eventId,
+    errorCode: 'lease_expired',
+  });
+
 /** Applies `claimDelivery` to a stored row and saves the lease when it proceeds. */
 const claimRow = async (
   ctx: MutationCtx,
@@ -51,6 +63,9 @@ const claimRow = async (
   const result = claimDelivery(row.delivery, { now });
   if (result.decision === 'proceed') {
     await ctx.db.patch('automationEvents', row._id, { delivery: result.delivery });
+    if (row.notice.kind === 'overdue_reminder' && result.delivery.status === 'claimed') {
+      await expireLease(ctx, row._id, result.delivery.leaseUntil);
+    }
   }
   return { status: 'ok', decision: result.decision, eventKey: row.idempotencyKey };
 };
@@ -81,13 +96,16 @@ export const claim = internalMutation({
     if (row !== null) return claimRow(ctx, { row, now });
     // The first claim of the day creates the reminder's row, already claimed by this run.
     const first = claimDelivery({ status: 'queued', attempts: 0 }, { now });
-    if (first.decision !== 'proceed') throw new Error('A new delivery is always claimable');
-    await ctx.db.insert('automationEvents', {
+    if (first.decision !== 'proceed' || first.delivery.status !== 'claimed') {
+      throw new Error('A new delivery is always claimable');
+    }
+    const eventId = await ctx.db.insert('automationEvents', {
       requestId: request._id,
       idempotencyKey: eventKey,
       notice: { kind: 'overdue_reminder', date: asOf },
       delivery: first.delivery,
     });
+    await expireLease(ctx, eventId, first.delivery.leaseUntil);
     return { status: 'ok', decision: 'proceed', eventKey };
   },
 });
