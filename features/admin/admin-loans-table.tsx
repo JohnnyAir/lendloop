@@ -10,18 +10,25 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ActivityDialog } from '@/features/automation/activity-dialog';
+import { ActivityEntry } from '@/features/automation/activity-entry';
 import type { ListState } from '@/features/lists/list-state';
 import { LoadMoreButton } from '@/features/lists/load-more-button';
-import { DELIVERY_LABELS, LOAN_PHASE_BADGES } from './labels';
+import { LOAN_PHASE_BADGES } from './labels';
 
 export type AdminLoan = FunctionReturnType<typeof api.admin.listLoans>['page'][number];
 
 const SKELETON_KEYS = ['a', 'b', 'c'] as const;
 
-type AdminLoansTableProps = Readonly<{ state: ListState<AdminLoan>; onLoadMore: () => void }>;
+type AdminLoansTableProps = Readonly<{
+  state: ListState<AdminLoan>;
+  /** The current time, for how long ago the latest notification happened. */
+  now: number;
+  onLoadMore: () => void;
+}>;
 
 /** Loans with both parties, dates, phase and the latest notification status. Pure display. */
-export const AdminLoansTable = ({ state, onLoadMore }: AdminLoansTableProps) => {
+export const AdminLoansTable = ({ state, now, onLoadMore }: AdminLoansTableProps) => {
   switch (state.status) {
     case 'loading':
       return (
@@ -61,7 +68,20 @@ export const AdminLoansTable = ({ state, onLoadMore }: AdminLoansTableProps) => 
                     <TableCell>
                       <Badge variant={phase.variant}>{phase.label}</Badge>
                     </TableCell>
-                    <TableCell>{DELIVERY_LABELS[loan.lastDeliveryStatus]}</TableCell>
+                    <TableCell className="whitespace-normal">
+                      <div className="flex items-center gap-2">
+                        {loan.latestActivity === null ? (
+                          <span className="text-xs text-muted-foreground">None yet</span>
+                        ) : (
+                          <ActivityEntry activity={loan.latestActivity} now={now} />
+                        )}
+                        <ActivityDialog
+                          requestId={loan.requestId}
+                          toolName={loan.tool.name}
+                          now={now}
+                        />
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })}

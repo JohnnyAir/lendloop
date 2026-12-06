@@ -7,6 +7,7 @@ import { PAGE_SIZE_MAX } from '@/convex/lib/paging';
 import { isLoanStatus, type LoanStatus } from '@/convex/model/requests';
 import { toLocalDate } from '@/convex/model/time';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useNow } from '@/hooks/use-now';
 import { toListState } from '@/features/lists/list-state';
 import { AdminLoansTable } from './admin-loans-table';
 
@@ -14,6 +15,7 @@ import { AdminLoansTable } from './admin-loans-table';
 export const AdminLoans = () => {
   // Fixed for the life of the page, so phases do not shift under the reader at midnight.
   const [asOf] = useState(() => toLocalDate(Date.now()));
+  const now = useNow();
   const [status, setStatus] = useState<LoanStatus>('approved');
   const {
     results,
@@ -38,6 +40,7 @@ export const AdminLoans = () => {
       </ToggleGroup>
       <AdminLoansTable
         state={toListState({ status: pageStatus, results })}
+        now={now}
         onLoadMore={() => {
           loadMore(PAGE_SIZE_MAX);
         }}

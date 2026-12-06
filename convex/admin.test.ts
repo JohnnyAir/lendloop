@@ -93,6 +93,15 @@ describe('admin access', () => {
       'setTrustedLender',
       (s, as) => as.mutation(api.admin.setTrustedLender, { userId: s.alice.userId, trusted: true }),
     ],
+    [
+      'listAutomationFailures',
+      (_s, as) =>
+        as.query(api.admin.listAutomationFailures, { status: 'failed', paginationOpts: PAGE }),
+    ],
+    [
+      'listWorkflowFailures',
+      (_s, as) => as.query(api.admin.listWorkflowFailures, { paginationOpts: PAGE }),
+    ],
   ];
 
   test.each(CALLS)(
@@ -279,7 +288,7 @@ describe('admin.listLoans', () => {
         startDate: day(-1),
         endDate: day(1),
         phase: 'on_loan',
-        lastDeliveryStatus: 'none',
+        latestActivity: null,
       },
     ];
 
@@ -303,7 +312,7 @@ describe('admin.listLoans', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given several automation events, should report the latest one', async () => {
+  test('given several automation events, should report the newest one', async () => {
     const s = await setup();
     const loan = await insertRequest(s, { from: -5, to: -2, state: APPROVED });
     await insertEvent(s.t, {
@@ -323,8 +332,8 @@ describe('admin.listLoans', () => {
         asOf: today,
         paginationOpts: PAGE,
       })
-    ).page.map(({ lastDeliveryStatus }) => lastDeliveryStatus);
-    const expected = ['failed'];
+    ).page.map(({ latestActivity }) => latestActivity?.delivery);
+    const expected = [{ status: 'failed', at: 0 }];
 
     expect(actual).toEqual(expected);
   });
@@ -417,6 +426,128 @@ describe('admin.setTrustedLender', () => {
       s.admin.as.mutation(api.admin.setTrustedLender, { userId: ghost, trusted: true }),
     );
     const expected = 'NOT_FOUND';
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin.listAutomationFailures', () => {
+  test('given failed, claimed and delivered rows, should list only the asked status newest first with codes', async () => {
+    const s = await setup();
+    const requestId = await insertRequest(s, { from: -5, to: -2, state: APPROVED });
+    await insertEvent(s.t, {
+      requestId,
+      key: 'reminder:a',
+      delivery: { status: 'failed', attempts: 5, failedAt: 1_000, errorCode: 'http_5xx' },
+    });
+    await insertEvent(s.t, {
+      requestId,
+      key: 'reminder:b',
+      delivery: { status: 'failed', attempts: 1, failedAt: 2_000, errorCode: 'http_4xx' },
+    });
+    await insertEvent(s.t, {
+      requestId,
+      key: 'reminder:c',
+      delivery: { status: 'claimed', attempts: 1, leaseUntil: 3_000 },
+    });
+    await insertEvent(s.t, {
+      requestId,
+      key: 'reminder:d',
+      delivery: { status: 'delivered', attempts: 1, deliveredAt: 4_000 },
+    });
+
+    const failed = await s.admin.as.query(api.admin.listAutomationFailures, {
+      status: 'failed',
+      paginationOpts: PAGE,
+    });
+    const claimed = await s.admin.as.query(api.admin.listAutomationFailures, {
+      status: 'claimed',
+      paginationOpts: PAGE,
+    });
+    const actual = {
+      failed: failed.page,
+      claimed: claimed.page.map(({ activity, errorCode }) => ({ activity, errorCode })),
+    };
+    const reminder = { kind: 'overdue_reminder', date: today };
+    const expected = {
+      failed: [
+        {
+          tool: { name: TOOL.name },
+          activity: {
+            activityId: expect.any(String) as unknown,
+            notice: reminder,
+            delivery: { status: 'failed', at: 2_000 },
+          },
+          attempts: 1,
+          errorCode: 'http_4xx',
+        },
+        {
+          tool: { name: TOOL.name },
+          activity: {
+            activityId: expect.any(String) as unknown,
+            notice: reminder,
+            delivery: { status: 'failed', at: 1_000 },
+          },
+          attempts: 5,
+          errorCode: 'http_5xx',
+        },
+      ],
+      claimed: [
+        {
+          activity: {
+            activityId: expect.any(String) as unknown,
+            notice: reminder,
+            delivery: { status: 'claimed', at: expect.any(Number) as unknown, leaseUntil: 3_000 },
+          },
+          errorCode: undefined,
+        },
+      ],
+    };
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin.listWorkflowFailures', () => {
+  test('given reported n8n failures, should list them newest first', async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert('workflowFailures', {
+        executionId: 'exec-1',
+        workflowName: 'Overdue reminders',
+        failedNode: 'Send email',
+        errorCode: 'SMTP_FAILED',
+        occurredAt: 1_000,
+      });
+      await ctx.db.insert('workflowFailures', {
+        executionId: 'exec-2',
+        workflowName: 'Request notification',
+        failedNode: 'Claim',
+        errorCode: 'CONVEX_HTTP_FAILED',
+        occurredAt: 2_000,
+      });
+    });
+
+    const result = await s.admin.as.query(api.admin.listWorkflowFailures, { paginationOpts: PAGE });
+    const actual = result.page;
+    const expected = [
+      {
+        failureId: expect.any(String) as unknown,
+        executionId: 'exec-2',
+        workflowName: 'Request notification',
+        failedNode: 'Claim',
+        errorCode: 'CONVEX_HTTP_FAILED',
+        occurredAt: 2_000,
+      },
+      {
+        failureId: expect.any(String) as unknown,
+        executionId: 'exec-1',
+        workflowName: 'Overdue reminders',
+        failedNode: 'Send email',
+        errorCode: 'SMTP_FAILED',
+        occurredAt: 1_000,
+      },
+    ];
 
     expect(actual).toEqual(expected);
   });

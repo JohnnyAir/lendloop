@@ -5,6 +5,7 @@ import { usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { PAGE_SIZE_MAX } from '@/convex/lib/paging';
 import { toLocalDate } from '@/convex/model/time';
+import { useNow } from '@/hooks/use-now';
 import { toListState } from '@/features/lists/list-state';
 import { RequestsTable, type RequestsTableCopy } from './requests-table';
 
@@ -19,6 +20,7 @@ const COPY: RequestsTableCopy = {
 export const MyRequests = () => {
   // Fixed for the life of the page, so statuses do not shift under the reader at midnight.
   const [asOf] = useState(() => toLocalDate(Date.now()));
+  const now = useNow();
   const { results, status, loadMore } = usePaginatedQuery(
     api.requests.listMine,
     {},
@@ -28,6 +30,7 @@ export const MyRequests = () => {
     <RequestsTable
       state={toListState({ status, results })}
       asOf={asOf}
+      now={now}
       copy={COPY}
       otherNameOf={(request) => request.owner.firstName}
       onLoadMore={() => {

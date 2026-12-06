@@ -4,7 +4,13 @@ import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, type QueryCtx } from './_generated/server';
 import { categoryValidator, requestStateValidator } from './schema.ts';
-import { requireRequestParty } from './lib/auth.ts';
+import {
+  activityPageValidator,
+  activityValidator,
+  latestActivity,
+  listActivity,
+} from './lib/activity.ts';
+import { requireRequestParty, requireRequestViewer } from './lib/auth.ts';
 import { userMutation, userQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
 import { requireIsoDate } from './lib/time.ts';
@@ -153,7 +159,11 @@ const partyValidator = v.object({ firstName: v.string() });
 export const listMine = userQuery({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(
-    v.object({ ...requestViewValidator.fields, owner: partyValidator }),
+    v.object({
+      ...requestViewValidator.fields,
+      owner: partyValidator,
+      latestActivity: v.union(activityValidator, v.null()),
+    }),
   ),
   handler: async (ctx, { paginationOpts }) => {
     const result = await ctx.db
@@ -165,6 +175,7 @@ export const listMine = userQuery({
       result.page.map(async (request) => ({
         ...(await toRequestView(ctx, request)),
         owner: await firstNameOf(ctx, request.ownerId),
+        latestActivity: await latestActivity(ctx, request._id),
       })),
     );
     return { ...result, page };
@@ -175,7 +186,11 @@ export const listMine = userQuery({
 export const listIncoming = userQuery({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(
-    v.object({ ...requestViewValidator.fields, borrower: partyValidator }),
+    v.object({
+      ...requestViewValidator.fields,
+      borrower: partyValidator,
+      latestActivity: v.union(activityValidator, v.null()),
+    }),
   ),
   handler: async (ctx, { paginationOpts }) => {
     const result = await ctx.db
@@ -187,9 +202,23 @@ export const listIncoming = userQuery({
       result.page.map(async (request) => ({
         ...(await toRequestView(ctx, request)),
         borrower: await firstNameOf(ctx, request.borrowerId),
+        latestActivity: await latestActivity(ctx, request._id),
       })),
     );
     return { ...result, page };
+  },
+});
+
+/**
+ * Signed in: the notifications and reminders sent about one request, newest first. Only its
+ * two parties and admins can read it; anyone else gets NOT_FOUND.
+ */
+export const activity = userQuery({
+  args: { requestId: v.id('borrowRequests') },
+  returns: activityPageValidator,
+  handler: async (ctx, { requestId }) => {
+    const request = await requireRequestViewer(ctx, { requestId, user: ctx.user });
+    return listActivity(ctx, request._id);
   },
 });
 

@@ -43,7 +43,7 @@ describe('AdminConsole', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given an admin, should show the loans, listings and users tabs with loans open', () => {
+  test('given an admin, should show the loans, listings, users and automation tabs with loans open', () => {
     getCurrent.mockReturnValue({ firstName: 'Ada', role: 'admin', isTrustedLender: false });
     render(<AdminConsole />);
 
@@ -51,7 +51,7 @@ describe('AdminConsole', () => {
       tabs: screen.getAllByRole('tab').map((tab) => tab.textContent),
       open: screen.getByRole('tabpanel').textContent,
     };
-    const expected = { tabs: ['Loans', 'Listings', 'Users'], open: 'Loans tab' };
+    const expected = { tabs: ['Loans', 'Listings', 'Users', 'Automation'], open: 'Loans tab' };
 
     expect(actual).toEqual(expected);
   });

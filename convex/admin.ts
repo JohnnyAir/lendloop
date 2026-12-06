@@ -1,19 +1,22 @@
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v, type Infer } from 'convex/values';
 import { internalMutation, type QueryCtx } from './_generated/server';
-import type { Doc, Id } from './_generated/dataModel';
+import type { Doc } from './_generated/dataModel';
 import { literals, roleValidator } from './schema.ts';
+import { activityValidator, latestActivity } from './lib/activity.ts';
 import { adminMutation, adminQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
 import { firstNameOf } from './lib/users.ts';
 import { toStoredRange } from './lib/requests.ts';
 import { requireIsoDate } from './lib/time.ts';
 import { removeListing } from './lib/tools.ts';
-import type { Delivery } from './model/delivery.ts';
+import { toActivity } from './model/activity.ts';
+import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
 import { appError } from './model/errors.ts';
 import { LOAN_PHASES, LOAN_STATUSES, loanPhase } from './model/requests.ts';
 import { toLocalDate, type IsoDate } from './model/time.ts';
 import { isTrustedLender, parseEmail } from './model/users.ts';
+import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
 
 /**
  * Sets a user's role. Internal only: an operator runs it from the CLI or dashboard
@@ -65,15 +68,6 @@ export const removeTool = adminMutation({
   },
 });
 
-/** The status of a loan's latest notification or reminder, or `none` when it has none yet. */
-const LAST_DELIVERY_STATUSES = [
-  'none',
-  'queued',
-  'claimed',
-  'delivered',
-  'failed',
-] as const satisfies readonly (Delivery['status'] | 'none')[];
-
 const adminLoanValidator = v.object({
   requestId: v.id('borrowRequests'),
   tool: v.object({ name: v.string() }),
@@ -82,20 +76,8 @@ const adminLoanValidator = v.object({
   startDate: v.string(),
   endDate: v.string(),
   phase: literals(LOAN_PHASES),
-  lastDeliveryStatus: literals(LAST_DELIVERY_STATUSES),
+  latestActivity: v.union(activityValidator, v.null()),
 });
-
-const lastDeliveryStatus = async (
-  ctx: QueryCtx,
-  requestId: Id<'borrowRequests'>,
-): Promise<Infer<typeof adminLoanValidator>['lastDeliveryStatus']> => {
-  const latest = await ctx.db
-    .query('automationEvents')
-    .withIndex('by_request', (q) => q.eq('requestId', requestId))
-    .order('desc')
-    .first();
-  return latest?.delivery.status ?? 'none';
-};
 
 /** What an admin sees of a loan: names and dates only, never ids of users or an email. */
 const toAdminLoan = async (
@@ -116,7 +98,7 @@ const toAdminLoan = async (
     startDate: loan.startDate,
     endDate: loan.endDate,
     phase,
-    lastDeliveryStatus: await lastDeliveryStatus(ctx, loan._id),
+    latestActivity: await latestActivity(ctx, loan._id),
   };
 };
 
@@ -186,5 +168,82 @@ export const setTrustedLender = adminMutation({
       JSON.stringify({ event: 'trusted_lender_changed', userId, trusted, adminId: ctx.user._id }),
     );
     return null;
+  },
+});
+
+/**
+ * Admin: notifications and reminders Convex gave up on (`failed`), or that n8n claimed and has
+ * not confirmed yet (`claimed`; unconfirmed once the lease ends), newest row first. Error codes and
+ * attempt counts only: no payload, email or key.
+ */
+export const listAutomationFailures = adminQuery({
+  args: {
+    status: v.union(v.literal('failed'), v.literal('claimed')),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(
+    v.object({
+      tool: v.object({ name: v.string() }),
+      activity: activityValidator,
+      attempts: v.number(),
+      errorCode: v.optional(literals(DELIVERY_ERROR_CODES)),
+    }),
+  ),
+  handler: async (ctx, { status, paginationOpts }) => {
+    const result = await ctx.db
+      .query('automationEvents')
+      .withIndex('by_delivery_status', (q) => q.eq('delivery.status', status))
+      .order('desc')
+      .paginate(clampPage(paginationOpts));
+    const page = await Promise.all(
+      result.page.map(async (row) => {
+        const request = await ctx.db.get('borrowRequests', row.requestId);
+        // Requests are never deleted, so a missing one means corrupt data.
+        if (request === null) throw new Error('Automation request not found');
+        const tool = await ctx.db.get('tools', request.toolId);
+        if (tool === null) throw new Error('Automation tool not found');
+        return {
+          tool: { name: tool.name },
+          activity: toActivity(row),
+          attempts: row.delivery.attempts,
+          ...(row.delivery.status === 'failed' ? { errorCode: row.delivery.errorCode } : {}),
+        };
+      }),
+    );
+    return { ...result, page };
+  },
+});
+
+/** Admin: failed n8n runs reported by the error workflow, newest first. Codes and names only. */
+export const listWorkflowFailures = adminQuery({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(
+    v.object({
+      failureId: v.id('workflowFailures'),
+      executionId: v.string(),
+      workflowName: v.string(),
+      failedNode: v.string(),
+      errorCode: literals(WORKFLOW_ERROR_CODES),
+      occurredAt: v.number(),
+    }),
+  ),
+  handler: async (ctx, { paginationOpts }) => {
+    const result = await ctx.db
+      .query('workflowFailures')
+      .order('desc')
+      .paginate(clampPage(paginationOpts));
+    return {
+      ...result,
+      page: result.page.map(
+        ({ _id, executionId, workflowName, failedNode, errorCode, occurredAt }) => ({
+          failureId: _id,
+          executionId,
+          workflowName,
+          failedNode,
+          errorCode,
+          occurredAt,
+        }),
+      ),
+    };
   },
 });

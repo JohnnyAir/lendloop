@@ -15,6 +15,7 @@ const REQUEST = {
   state: { status: 'pending' },
   owner: { firstName: 'Alice' },
   borrower: { firstName: 'Bob' },
+  latestActivity: null,
 };
 
 const paginated = vi.hoisted(() =>
@@ -25,7 +26,11 @@ const paginated = vi.hoisted(() =>
   })),
 );
 
-vi.mock('convex/react', () => ({ usePaginatedQuery: paginated, useMutation: () => vi.fn() }));
+vi.mock('convex/react', () => ({
+  usePaginatedQuery: paginated,
+  useMutation: () => vi.fn(),
+  useQuery: () => undefined,
+}));
 
 afterEach(() => {
   cleanup();
@@ -60,7 +65,10 @@ describe('MyRequests', () => {
       lender: screen.queryByRole('cell', { name: 'Alice' }) !== null,
       buttons: screen.getAllByRole('button').map((button) => button.textContent),
     };
-    const expected = { lender: true, buttons: ['Cancel request Cordless drill'] };
+    const expected = {
+      lender: true,
+      buttons: ['Activity', 'Cancel request Cordless drill'],
+    };
 
     expect(actual).toEqual(expected);
   });
@@ -86,7 +94,7 @@ describe('IncomingRequests', () => {
     };
     const expected = {
       borrower: true,
-      buttons: ['Approve Cordless drill', 'Decline Cordless drill'],
+      buttons: ['Activity', 'Approve Cordless drill', 'Decline Cordless drill'],
     };
 
     expect(actual).toEqual(expected);
