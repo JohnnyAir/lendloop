@@ -1,13 +1,8 @@
-import type { Metadata } from 'next';
-import { Welcome } from '@/features/account/welcome';
+import { redirect } from 'next/navigation';
+import { APP_HOME } from '@/components/app-nav';
 
-export const metadata: Metadata = { title: 'Dashboard' };
+// There is no dashboard yet. /app stays a working entry point (bookmarks, old links) and lands
+// on the first section.
+const AppIndexPage = () => redirect(APP_HOME);
 
-const DashboardPage = () => (
-  <section className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-10 sm:px-6">
-    <Welcome />
-    <p className="text-muted-foreground">Borrow what you need. Lend what you don&apos;t.</p>
-  </section>
-);
-
-export default DashboardPage;
+export default AppIndexPage;

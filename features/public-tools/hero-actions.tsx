@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { Show } from '@clerk/nextjs';
+import { APP_HOME } from '@/components/app-nav';
 import { Button } from '@/components/ui/button';
 
-/** The hero's call to action: sign in when signed out, the dashboard when signed in. */
+/** The hero's call to action: sign in when signed out, the app when signed in. */
 export const HeroActions = () => (
   <>
     <Show when="signed-out">
@@ -12,7 +13,7 @@ export const HeroActions = () => (
     </Show>
     <Show when="signed-in">
       <Button asChild size="lg">
-        <Link href="/app">Go to dashboard</Link>
+        <Link href={APP_HOME}>Browse tools</Link>
       </Button>
     </Show>
   </>

@@ -38,13 +38,15 @@ protected by deterministic checks.
 
 ```text
 app/                 Next.js App Router routes (thin: compose features)
-  (public)/          signed-out landing page and public tool list
-  (auth)/            Clerk sign-in and sign-up pages
-  (app)/app/         signed-in views behind the account gate: dashboard; tools, listings, admin;
-                     requests (planned)
-  layout.tsx         root layout: theme, header, footer, CSP nonce
+  (public)/          signed-out landing page and public tool list (site header and footer)
+  (auth)/            Clerk sign-in and sign-up pages (site header and footer)
+  (app)/app/         signed-in views behind the account gate, in the shadcn dashboard-01 shell
+                     (inset sidebar, app header): tools, listings, requests, incoming, admin;
+                     /app itself redirects to /app/tools
+  layout.tsx         root layout: Clerk, Convex, theme, CSP nonce
 components/ui/       shadcn-generated primitives (owned code, linted like ours)
-components/          shared app shell pieces (site header, footer, status message)
+components/          shared shell pieces: site shell (header, footer), app sidebar, app header,
+                     nav user, status message
 features/<name>/     feature UI, hooks and pure helpers, colocated tests
 lib/                 framework-neutral helpers: `cn`, security headers, public env, error messages
 proxy.ts             Clerk middleware: /app/* needs a session; per-request nonce CSP

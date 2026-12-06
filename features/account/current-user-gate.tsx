@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { useConvexAuth, useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import { SiteShell } from '@/components/site-shell';
 import { toErrorMessage } from '@/lib/app-error';
 import { AccountStatus } from './account-status';
 import {
@@ -44,7 +45,14 @@ const AccountSync = ({ children }: CurrentUserGateProps) => {
     },
   });
 
-  return state.status === 'ready' ? children : <AccountStatus state={state} />;
+  // Until ready, the site frame stays, so a stuck user can still reach sign-out in its header.
+  return state.status === 'ready' ? (
+    children
+  ) : (
+    <SiteShell>
+      <AccountStatus state={state} />
+    </SiteShell>
+  );
 };
 
 /**
