@@ -65,32 +65,43 @@ const ToolCard = ({ tool }: Readonly<{ tool: ListedTool }>) => {
         )}
       </CardHeader>
       <CardContent className="flex-1 text-sm text-muted-foreground">{tool.description}</CardContent>
-      <CardFooter className="flex flex-wrap items-center gap-2 text-sm">
-        <Badge variant={availability.variant}>{availability.label}</Badge>
-        <span className="text-muted-foreground">
-          {tool.isMine ? 'Your listing' : `Lent by ${tool.owner.firstName}`}
-        </span>
-        {tool.owner.isTrustedLender && <Badge variant="outline">Trusted Lender</Badge>}
-        {!tool.isMine && (
-          <BorrowDialog
-            toolId={tool.toolId}
-            name={tool.name}
-            trigger={
-              <Button size="sm" className="ml-auto">
-                Borrow<span className="sr-only"> {tool.name}</span>
-              </Button>
-            }
-          />
-        )}
+      <CardFooter className="flex flex-col items-stretch gap-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          {tool.isMine ? 'Your listing' : `Lender: ${tool.owner.firstName}`}
+          {tool.owner.isTrustedLender && <Badge variant="outline">Trusted Lender</Badge>}
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant={availability.variant}>{availability.label}</Badge>
+          {!tool.isMine && (
+            <BorrowDialog
+              toolId={tool.toolId}
+              name={tool.name}
+              trigger={
+                <Button size="sm" className="ml-auto">
+                  Borrow<span className="sr-only"> {tool.name}</span>
+                </Button>
+              }
+            />
+          )}
+        </div>
       </CardFooter>
     </Card>
   );
 };
 
-type ToolGridProps = Readonly<{ state: ListState<ListedTool>; onLoadMore: () => void }>;
+type ToolGridProps = Readonly<{
+  state: ListState<ListedTool>;
+  onLoadMore: () => void;
+  /** Shown when nothing is listed; say so when filters are the reason. */
+  emptyMessage?: string;
+}>;
 
 /** Every listed tool as a card with its availability. Pure display of the list state. */
-export const ToolGrid = ({ state, onLoadMore }: ToolGridProps) => {
+export const ToolGrid = ({
+  state,
+  onLoadMore,
+  emptyMessage = 'No tools are listed here yet.',
+}: ToolGridProps) => {
   switch (state.status) {
     case 'loading':
       return (
@@ -105,7 +116,7 @@ export const ToolGrid = ({ state, onLoadMore }: ToolGridProps) => {
         </div>
       );
     case 'empty':
-      return <p className="text-sm text-muted-foreground">No tools are listed here yet.</p>;
+      return <p className="text-sm text-muted-foreground">{emptyMessage}</p>;
     case 'ready':
       return (
         <div className="flex flex-col items-center gap-6">

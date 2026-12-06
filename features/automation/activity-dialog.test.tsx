@@ -6,18 +6,14 @@ import type { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import type { Activity } from '@/convex/model/activity';
 import { findAxeViolations } from '@/lib/axe.test-helpers';
+import { stubJsdomLayout } from '@/lib/jsdom.test-helpers';
 import { ActivityDialog, ActivityTimeline } from './activity-dialog';
 
 const query = vi.hoisted(() => vi.fn<(...args: readonly unknown[]) => unknown>());
 
 vi.mock('convex/react', () => ({ useQuery: query }));
 
-// Radix measures the tooltip with ResizeObserver, which jsdom does not provide.
-// A function declaration, unlike an arrow function, can be called with `new`.
-const ResizeObserverStub = function ResizeObserverStub() {
-  return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
-};
-vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+stubJsdomLayout();
 
 afterEach(() => {
   cleanup();

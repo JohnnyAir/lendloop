@@ -246,6 +246,50 @@ describe('tools.list', () => {
 
     expect(actual).toEqual(expected);
   });
+  test('given available only, should leave out tools on loan or overdue and keep the cursor going', async () => {
+    const t = createTest();
+    const alice = await signIn(t, ALICE);
+    const bob = await signIn(t, BOB);
+    await insertTool(t, { ownerId: alice.userId, name: 'Rake', category: 'garden' });
+    const onLoan = await insertTool(t, { ownerId: alice.userId, name: 'Ladder' });
+    const overdue = await insertTool(t, { ownerId: alice.userId, name: 'Saw' });
+    await insertApprovedLoan(t, {
+      toolId: onLoan,
+      ownerId: alice.userId,
+      borrowerId: bob.userId,
+      startDate: '2027-01-09',
+      endDate: '2027-01-11',
+    });
+    await insertApprovedLoan(t, {
+      toolId: overdue,
+      ownerId: alice.userId,
+      borrowerId: bob.userId,
+      startDate: '2027-01-05',
+      endDate: '2027-01-09',
+    });
+
+    const firstPage = await bob.as.query(api.tools.list, {
+      availableOnly: true,
+      asOf: AS_OF,
+      paginationOpts: { numItems: 2, cursor: null },
+    });
+    const secondPage = await bob.as.query(api.tools.list, {
+      availableOnly: true,
+      asOf: AS_OF,
+      paginationOpts: { numItems: 2, cursor: firstPage.continueCursor },
+    });
+
+    const actual = [firstPage, secondPage].map(({ page, isDone }) => ({
+      names: page.map(({ name }) => name),
+      isDone,
+    }));
+    const expected = [
+      { names: [], isDone: false },
+      { names: ['Rake'], isDone: true },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
 });
 
 describe('tools.listMine', () => {
