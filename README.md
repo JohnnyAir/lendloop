@@ -122,9 +122,13 @@ npm run seed -- --users 60 --seed 7   # 5 to 100 users, any seed
   deployment changes nothing.
 - Seeded users have `@example.test` emails (a reserved, non-routable domain)
   and no Clerk account, so nobody can sign in as them.
-- Each user owns one to four tools. Requests cover every state, including
-  overdue loans for the reminder workflow.
-- Requests are inserted directly, so seeding sends no notifications.
+- Each user owns one to four tools. Every run includes an overdue loan, a
+  current loan, and returned, pending and declined requests.
+- Requests are inserted directly, so seeding itself sends no notifications.
+  Afterwards the app treats them like any other: the daily run sends reminders
+  for seeded overdue loans, and pending requests that are still pending on
+  their start date expire with a notification. Keep a seeded deployment's n8n
+  pointed at Mailpit.
 
 ### Alternative: Convex Cloud
 

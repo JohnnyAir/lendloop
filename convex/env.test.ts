@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { MIN_SECRET_LENGTH, readEnv, readSecret, readWebhookUrl } from './env.ts';
+import { isSeedEnabled, MIN_SECRET_LENGTH, readEnv, readSecret, readWebhookUrl } from './env.ts';
 
 // Recognisable placeholder values: never real secrets.
 const SECRET_VALUE = 'x'.repeat(MIN_SECRET_LENGTH);
@@ -89,5 +89,22 @@ describe('readWebhookUrl', () => {
     const expected = new Error(`Environment variable N8N_REQUEST_WEBHOOK_URL ${problem}.`);
 
     expect(actual).toThrow(expected);
+  });
+});
+
+describe('isSeedEnabled', () => {
+  test.each([
+    [undefined, false],
+    ['', false],
+    ['false', false],
+    ['TRUE', false],
+    ['1', false],
+    ['yes', false],
+    ['true', true],
+    [' true ', true],
+  ])('given LENDLOOP_SEED_ENABLED=%j, should return %s', (value, expected) => {
+    const actual = isSeedEnabled(value === undefined ? {} : { LENDLOOP_SEED_ENABLED: value });
+
+    expect(actual).toEqual(expected);
   });
 });

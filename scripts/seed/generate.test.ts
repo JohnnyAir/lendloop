@@ -35,14 +35,34 @@ describe('generateSeedPlan', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a plan, should include requests in every seeded state', () => {
-    const statuses = new Set(generateSeedPlan(OPTIONS).requests.map(({ status }) => status));
+  test.each([1, 7, 42, 2026])(
+    'given seed %i and only 5 users, should include an overdue loan, a current loan and every other state',
+    (seed) => {
+      const { requests } = generateSeedPlan({ ...OPTIONS, seed, users: 5 });
+      const { today } = OPTIONS;
+      const has = (status: string) => requests.some((request) => request.status === status);
 
-    const actual = [...statuses].sort();
-    const expected = ['approved', 'declined', 'pending', 'returned'];
+      const actual = {
+        overdue: requests.some(({ status, endDate }) => status === 'approved' && endDate < today),
+        current: requests.some(
+          ({ status, startDate, endDate }) =>
+            status === 'approved' && startDate <= today && today <= endDate,
+        ),
+        returned: has('returned'),
+        pending: has('pending'),
+        declined: has('declined'),
+      };
+      const expected = {
+        overdue: true,
+        current: true,
+        returned: true,
+        pending: true,
+        declined: true,
+      };
 
-    expect(actual).toEqual(expected);
-  });
+      expect(actual).toEqual(expected);
+    },
+  );
 
   test('given pending requests, should date them after today so they do not expire at once', () => {
     const pending = generateSeedPlan(OPTIONS).requests.filter(({ status }) => status === 'pending');

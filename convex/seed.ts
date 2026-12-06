@@ -4,21 +4,19 @@
  * `LENDLOOP_SEED_ENABLED=true`, so production data can never be mixed with fake profiles.
  */
 import { v } from 'convex/values';
-import type { Doc, Id } from './_generated/dataModel';
+import type { Id } from './_generated/dataModel';
 import { internalMutation } from './_generated/server';
 import { isSeedEnabled } from './env.ts';
-import { literals } from './schema.ts';
+import { categoryValidator, conditionValidator, literals } from './schema.ts';
 import { appError } from './model/errors.ts';
 import {
   checkSeedPlan,
   SEED_REQUEST_STATUSES,
-  SEED_TOKEN_PREFIX,
-  type SeedRequestStatus,
+  toSeedState,
+  toSeedTokenIdentifier,
 } from './model/seed.ts';
-import { isCategory, isCondition } from './model/validators.ts';
+import { parseDateRange } from './model/time.ts';
 import { parseEmail } from './model/users.ts';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const planValidator = {
   users: v.array(v.object({ firstName: v.string(), email: v.string() })),
@@ -26,8 +24,8 @@ const planValidator = {
     v.object({
       ownerIndex: v.number(),
       name: v.string(),
-      category: v.string(),
-      condition: v.string(),
+      category: categoryValidator,
+      condition: conditionValidator,
       description: v.string(),
     }),
   ),
@@ -40,19 +38,6 @@ const planValidator = {
       status: literals(SEED_REQUEST_STATUSES),
     }),
   ),
-};
-
-const toState = (status: SeedRequestStatus, now: number): Doc<'borrowRequests'>['state'] => {
-  switch (status) {
-    case 'pending':
-      return { status: 'pending' };
-    case 'approved':
-      return { status: 'approved', approvedAt: now };
-    case 'declined':
-      return { status: 'declined', declinedAt: now, reason: 'owner' };
-    case 'returned':
-      return { status: 'returned', approvedAt: now - DAY_MS, returnedAt: now };
-  }
 };
 
 /**
@@ -73,21 +58,23 @@ export const insert = internalMutation({
   ),
   handler: async (ctx, plan) => {
     if (!isSeedEnabled()) {
-      throw new Error('Seeding is disabled. Set LENDLOOP_SEED_ENABLED=true on a dev deployment.');
+      console.error('Seeding is disabled. Set LENDLOOP_SEED_ENABLED=true on a dev deployment.');
+      throw appError('FORBIDDEN');
     }
     const problems = checkSeedPlan(plan);
     if (problems.length > 0) {
       console.error('Seed plan rejected:', problems.slice(0, 10));
       throw appError('INVALID_INPUT');
     }
-    const tokenOf = (email: string) => `${SEED_TOKEN_PREFIX}${parseEmail(email) ?? email}`;
     const [first] = plan.users;
     const existing =
       first === undefined
         ? null
         : await ctx.db
             .query('users')
-            .withIndex('by_token', (q) => q.eq('tokenIdentifier', tokenOf(first.email)))
+            .withIndex('by_token', (q) =>
+              q.eq('tokenIdentifier', toSeedTokenIdentifier(first.email)),
+            )
             .unique();
     if (existing !== null) return { status: 'already_seeded' as const };
 
@@ -95,7 +82,7 @@ export const insert = internalMutation({
     const userIds: readonly Id<'users'>[] = await Promise.all(
       plan.users.map(({ firstName, email }) =>
         ctx.db.insert('users', {
-          tokenIdentifier: tokenOf(email),
+          tokenIdentifier: toSeedTokenIdentifier(email),
           firstName: firstName.trim(),
           email: parseEmail(email) ?? email,
           role: 'user',
@@ -108,11 +95,8 @@ export const insert = internalMutation({
       return id;
     };
     const toolIds: readonly Id<'tools'>[] = await Promise.all(
-      plan.tools.map(({ ownerIndex, name, category, condition, description }) => {
-        if (!isCategory(category) || !isCondition(condition)) {
-          throw new Error('Checked plan has an unknown category or condition');
-        }
-        return ctx.db.insert('tools', {
+      plan.tools.map(({ ownerIndex, name, category, condition, description }) =>
+        ctx.db.insert('tools', {
           ownerId: userAt(ownerIndex),
           name: name.trim(),
           category,
@@ -120,23 +104,23 @@ export const insert = internalMutation({
           description: description.trim(),
           listing: { status: 'listed' },
           updatedAt: now,
-        });
-      }),
+        }),
+      ),
     );
     await Promise.all(
-      plan.requests.map(({ toolIndex, borrowerIndex, startDate, endDate, status }) => {
+      plan.requests.map(({ toolIndex, borrowerIndex, status, ...dates }) => {
         const toolId = toolIds[toolIndex];
         const tool = plan.tools[toolIndex];
-        if (toolId === undefined || tool === undefined) {
-          throw new Error('Checked plan references a missing tool');
+        const range = parseDateRange(dates);
+        if (toolId === undefined || tool === undefined || range === null) {
+          throw new Error('Checked plan references a missing tool or has invalid dates');
         }
         return ctx.db.insert('borrowRequests', {
           toolId,
           ownerId: userAt(tool.ownerIndex),
           borrowerId: userAt(borrowerIndex),
-          startDate,
-          endDate,
-          state: toState(status, now),
+          ...range,
+          state: toSeedState({ status, ...range }, now),
         });
       }),
     );

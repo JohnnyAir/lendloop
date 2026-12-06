@@ -90,43 +90,41 @@ const createFaker = (seed: number): Faker => {
   return faker;
 };
 
-const toUser =
-  (faker: Faker) =>
-  (index: number): SeedUser => {
-    const firstName = faker.person.firstName();
-    const lastName = faker.person.lastName();
-    const local = `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9.]/g, '');
-    return { firstName, email: `${local}.${String(index + 1)}@${SEED_EMAIL_DOMAIN}` };
-  };
+const toUser = (faker: Faker, index: number): SeedUser => {
+  const firstName = faker.person.firstName();
+  const lastName = faker.person.lastName();
+  const local = `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9.]/g, '');
+  return { firstName, email: `${local}.${String(index + 1)}@${SEED_EMAIL_DOMAIN}` };
+};
 
-const toTools =
-  (faker: Faker) =>
-  (ownerIndex: number): readonly SeedTool[] => {
-    const categories = faker.helpers.arrayElements(Object.keys(CATALOGUE) as Category[], {
-      min: 1,
-      max: 4,
-    });
-    return categories.map((category) => {
-      const item = faker.helpers.arrayElement(CATALOGUE[category]);
-      const condition = faker.helpers.weightedArrayElement(CONDITION_WEIGHTS);
-      return {
-        ownerIndex,
-        name: item.name,
-        category,
-        condition,
-        description: `${item.detail} ${CONDITION_NOTES[condition]}`,
-      };
-    });
-  };
+const toTools = (faker: Faker, ownerIndex: number): readonly SeedTool[] => {
+  const categories = faker.helpers.arrayElements(Object.keys(CATALOGUE) as Category[], {
+    min: 1,
+    max: 4,
+  });
+  return categories.map((category) => {
+    const item = faker.helpers.arrayElement(CATALOGUE[category]);
+    const condition = faker.helpers.weightedArrayElement(CONDITION_WEIGHTS);
+    return {
+      ownerIndex,
+      name: item.name,
+      category,
+      condition,
+      description: `${item.detail} ${CONDITION_NOTES[condition]}`,
+    };
+  });
+};
 
-const range = (today: IsoDate, from: number, to: number) => ({
+const toDateRange = (today: IsoDate, from: number, to: number) => ({
   startDate: addDays(today, from),
   endDate: addDays(today, to),
 });
 
 /**
  * Requests for one tool from different borrowers, so the views have something to show: a
- * current or overdue loan, a past returned loan, a pending request and a declined one.
+ * current or overdue loan, a past returned loan, a pending request and a declined one. Every
+ * plan has them all: the first tool always gets an overdue loan and the other three requests,
+ * and the second tool a current loan.
  */
 const toRequests =
   (faker: Faker, { users, today }: Pick<SeedOptions, 'users' | 'today'>) =>
@@ -138,28 +136,37 @@ const toRequests =
     );
     const [loanBorrower, returnedBorrower, pendingBorrower, declinedBorrower] = others;
     const roll = faker.number.float();
+    const always = toolIndex === 0;
     const loan =
-      roll < 0.08
-        ? { ...range(today, -9, -3), status: 'approved' as const }
-        : roll < 0.3
-          ? { ...range(today, -2, 4), status: 'approved' as const }
+      always || roll < 0.08
+        ? { ...toDateRange(today, -9, -3), status: 'approved' as const }
+        : toolIndex === 1 || roll < 0.3
+          ? { ...toDateRange(today, -2, 4), status: 'approved' as const }
           : undefined;
     const candidates = [
       loan === undefined || loanBorrower === undefined
         ? undefined
         : { ...loan, borrowerIndex: loanBorrower },
-      faker.datatype.boolean(0.3) && returnedBorrower !== undefined
+      (faker.datatype.boolean(0.3) || always) && returnedBorrower !== undefined
         ? {
-            ...range(today, -30, -26),
+            ...toDateRange(today, -30, -26),
             status: 'returned' as const,
             borrowerIndex: returnedBorrower,
           }
         : undefined,
-      faker.datatype.boolean(0.35) && pendingBorrower !== undefined
-        ? { ...range(today, 6, 9), status: 'pending' as const, borrowerIndex: pendingBorrower }
+      (faker.datatype.boolean(0.35) || always) && pendingBorrower !== undefined
+        ? {
+            ...toDateRange(today, 6, 9),
+            status: 'pending' as const,
+            borrowerIndex: pendingBorrower,
+          }
         : undefined,
-      faker.datatype.boolean(0.1) && declinedBorrower !== undefined
-        ? { ...range(today, 12, 13), status: 'declined' as const, borrowerIndex: declinedBorrower }
+      (faker.datatype.boolean(0.1) || always) && declinedBorrower !== undefined
+        ? {
+            ...toDateRange(today, 12, 13),
+            status: 'declined' as const,
+            borrowerIndex: declinedBorrower,
+          }
         : undefined,
     ];
     return candidates
@@ -170,8 +177,8 @@ const toRequests =
 /** A seed plan of `users` neighbours, their tools, and requests dated around `today`. */
 export const generateSeedPlan = ({ seed, users, today }: SeedOptions): SeedPlan => {
   const faker = createFaker(seed);
-  const seedUsers = Array.from({ length: users }, (_, index) => toUser(faker)(index));
-  const tools = seedUsers.flatMap((_, index) => toTools(faker)(index));
+  const seedUsers = Array.from({ length: users }, (_, index) => toUser(faker, index));
+  const tools = seedUsers.flatMap((_, index) => toTools(faker, index));
   const requests = tools.flatMap(toRequests(faker, { users, today }));
   return { users: seedUsers, tools, requests };
 };
