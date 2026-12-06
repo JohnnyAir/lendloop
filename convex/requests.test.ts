@@ -943,23 +943,26 @@ describe('requests.activity', () => {
     const { bob, requestId } = await withActivity();
 
     const actual = await bob.as.query(api.requests.activity, { requestId });
-    const expected = [
-      {
-        activityId: expect.any(String) as unknown,
-        notice: { kind: 'overdue_reminder', date: day(3) },
-        delivery: { status: 'failed', at: 9_000 },
-      },
-      {
-        activityId: expect.any(String) as unknown,
-        notice: { kind: 'request_notification', event: APPROVED_EVENT, recipient: 'borrower' },
-        delivery: { status: 'queued', at: expect.any(Number) as unknown },
-      },
-      {
-        activityId: expect.any(String) as unknown,
-        notice: { kind: 'request_notification', event: PENDING, recipient: 'owner' },
-        delivery: { status: 'queued', at: expect.any(Number) as unknown },
-      },
-    ];
+    const expected = {
+      truncated: false,
+      entries: [
+        {
+          activityId: expect.any(String) as unknown,
+          notice: { kind: 'overdue_reminder', date: day(3) },
+          delivery: { status: 'failed', at: 9_000 },
+        },
+        {
+          activityId: expect.any(String) as unknown,
+          notice: { kind: 'request_notification', event: APPROVED_EVENT, recipient: 'borrower' },
+          delivery: { status: 'queued', at: expect.any(Number) as unknown },
+        },
+        {
+          activityId: expect.any(String) as unknown,
+          notice: { kind: 'request_notification', event: PENDING, recipient: 'owner' },
+          delivery: { status: 'queued', at: expect.any(Number) as unknown },
+        },
+      ],
+    };
 
     expect(actual).toEqual(expected);
   });
@@ -983,13 +986,13 @@ describe('requests.activity', () => {
     await s.t.mutation(internal.admin.setRole, { email: 'carol@example.com', role: 'admin' });
 
     const actual = (await s.carol.as.query(api.requests.activity, { requestId: s.requestId }))
-      .length;
+      .entries.length;
     const expected = 3;
 
     expect(actual).toEqual(expected);
   });
 
-  test('given more rows than the limit, should return only the newest ACTIVITY_LIMIT', async () => {
+  test('given more rows than the limit, should return the newest ACTIVITY_LIMIT and say older ones exist', async () => {
     const { t, bob, requestId } = await withActivity();
     await t.run(async (ctx) => {
       await Promise.all(
@@ -1005,11 +1008,76 @@ describe('requests.activity', () => {
     });
 
     const activity = await bob.as.query(api.requests.activity, { requestId });
-    const actual = { count: activity.length, newest: activity[0]?.notice };
+    const actual = {
+      count: activity.entries.length,
+      truncated: activity.truncated,
+      newest: activity.entries[0]?.notice,
+    };
     const expected = {
       count: ACTIVITY_LIMIT,
+      truncated: true,
       newest: { kind: 'overdue_reminder', date: day(10 + ACTIVITY_LIMIT - 1) },
     };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a demoted admin who is not a party, should answer NOT_FOUND', async () => {
+    const s = await withActivity();
+    await s.t.mutation(internal.admin.setRole, { email: 'carol@example.com', role: 'admin' });
+    await s.t.mutation(internal.admin.setRole, { email: 'carol@example.com', role: 'user' });
+
+    const actual = await outcomeOf(
+      s.carol.as.query(api.requests.activity, { requestId: s.requestId }),
+    );
+    const expected = 'NOT_FOUND';
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('latestActivity on the request lists', () => {
+  test('given one request with several rows and one with none, should show the newest row and null', async () => {
+    const { t, alice, bob, carol, toolId } = await setup();
+    const busy = await request(bob, { toolId, from: 1, to: 2 });
+    await alice.as.mutation(api.requests.approve, { requestId: busy });
+    await t.run(async (ctx) => {
+      await ctx.db.insert('automationEvents', {
+        requestId: busy,
+        idempotencyKey: `reminder:${busy}:${day(3)}`,
+        notice: { kind: 'overdue_reminder', date: day(3) },
+        delivery: { status: 'delivered', attempts: 1, deliveredAt: 7_000 },
+      });
+    });
+    const quiet = await insertRequest(t, {
+      toolId,
+      owner: alice,
+      borrower: carol,
+      from: 5,
+      to: 6,
+      state: PENDING,
+    });
+
+    const latestOf = (
+      page: readonly { requestId: Id<'borrowRequests'>; latestActivity: unknown }[],
+    ) => Object.fromEntries(page.map((row) => [row.requestId, row.latestActivity]));
+    const incoming = latestOf(
+      (await alice.as.query(api.requests.listIncoming, { paginationOpts: PAGE })).page,
+    );
+    const mine = latestOf(
+      (await bob.as.query(api.requests.listMine, { paginationOpts: PAGE })).page,
+    );
+    const newest = {
+      activityId: expect.any(String) as unknown,
+      notice: { kind: 'overdue_reminder', date: day(3) },
+      delivery: { status: 'delivered', at: 7_000 },
+    };
+    const actual = {
+      incomingBusy: incoming[busy],
+      incomingQuiet: incoming[quiet],
+      mineBusy: mine[busy],
+    };
+    const expected = { incomingBusy: newest, incomingQuiet: null, mineBusy: newest };
 
     expect(actual).toEqual(expected);
   });

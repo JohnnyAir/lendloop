@@ -1,9 +1,9 @@
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v, type Infer } from 'convex/values';
 import { internalMutation, type QueryCtx } from './_generated/server';
-import type { Doc, Id } from './_generated/dataModel';
+import type { Doc } from './_generated/dataModel';
 import { literals, roleValidator } from './schema.ts';
-import { activityValidator } from './lib/activity.ts';
+import { activityValidator, latestActivity } from './lib/activity.ts';
 import { adminMutation, adminQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
 import { firstNameOf } from './lib/users.ts';
@@ -11,7 +11,7 @@ import { toStoredRange } from './lib/requests.ts';
 import { requireIsoDate } from './lib/time.ts';
 import { removeListing } from './lib/tools.ts';
 import { toActivity } from './model/activity.ts';
-import { DELIVERY_ERROR_CODES, type Delivery } from './model/delivery.ts';
+import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
 import { appError } from './model/errors.ts';
 import { LOAN_PHASES, LOAN_STATUSES, loanPhase } from './model/requests.ts';
 import { toLocalDate, type IsoDate } from './model/time.ts';
@@ -68,15 +68,6 @@ export const removeTool = adminMutation({
   },
 });
 
-/** The status of a loan's latest notification or reminder, or `none` when it has none yet. */
-const LAST_DELIVERY_STATUSES = [
-  'none',
-  'queued',
-  'claimed',
-  'delivered',
-  'failed',
-] as const satisfies readonly (Delivery['status'] | 'none')[];
-
 const adminLoanValidator = v.object({
   requestId: v.id('borrowRequests'),
   tool: v.object({ name: v.string() }),
@@ -85,20 +76,8 @@ const adminLoanValidator = v.object({
   startDate: v.string(),
   endDate: v.string(),
   phase: literals(LOAN_PHASES),
-  lastDeliveryStatus: literals(LAST_DELIVERY_STATUSES),
+  latestActivity: v.union(activityValidator, v.null()),
 });
-
-const lastDeliveryStatus = async (
-  ctx: QueryCtx,
-  requestId: Id<'borrowRequests'>,
-): Promise<Infer<typeof adminLoanValidator>['lastDeliveryStatus']> => {
-  const latest = await ctx.db
-    .query('automationEvents')
-    .withIndex('by_request', (q) => q.eq('requestId', requestId))
-    .order('desc')
-    .first();
-  return latest?.delivery.status ?? 'none';
-};
 
 /** What an admin sees of a loan: names and dates only, never ids of users or an email. */
 const toAdminLoan = async (
@@ -119,7 +98,7 @@ const toAdminLoan = async (
     startDate: loan.startDate,
     endDate: loan.endDate,
     phase,
-    lastDeliveryStatus: await lastDeliveryStatus(ctx, loan._id),
+    latestActivity: await latestActivity(ctx, loan._id),
   };
 };
 
@@ -194,7 +173,7 @@ export const setTrustedLender = adminMutation({
 
 /**
  * Admin: notifications and reminders Convex gave up on (`failed`), or that n8n claimed and has
- * not confirmed yet (`claimed`; unconfirmed once the lease ends), newest first. Error codes and
+ * not confirmed yet (`claimed`; unconfirmed once the lease ends), newest row first. Error codes and
  * attempt counts only: no payload, email or key.
  */
 export const listAutomationFailures = adminQuery({
@@ -204,7 +183,6 @@ export const listAutomationFailures = adminQuery({
   },
   returns: paginationResultValidator(
     v.object({
-      requestId: v.id('borrowRequests'),
       tool: v.object({ name: v.string() }),
       activity: activityValidator,
       attempts: v.number(),
@@ -225,7 +203,6 @@ export const listAutomationFailures = adminQuery({
         const tool = await ctx.db.get('tools', request.toolId);
         if (tool === null) throw new Error('Automation tool not found');
         return {
-          requestId: row.requestId,
           tool: { name: tool.name },
           activity: toActivity(row),
           attempts: row.delivery.attempts,

@@ -48,7 +48,7 @@ const ACTIVITY: readonly Activity[] = [
 
 describe('ActivityTimeline', () => {
   test('given activity, should list each outcome with how long ago, unconfirmed and failed included', () => {
-    render(<ActivityTimeline activity={ACTIVITY} now={NOW} />);
+    render(<ActivityTimeline activity={{ entries: ACTIVITY, truncated: false }} now={NOW} />);
 
     const actual = screen.getAllByRole('listitem').map((item) => item.textContent);
     const expected = [
@@ -61,7 +61,7 @@ describe('ActivityTimeline', () => {
   });
 
   test('given activity, should give each time its exact stored timestamp', () => {
-    render(<ActivityTimeline activity={ACTIVITY} now={NOW} />);
+    render(<ActivityTimeline activity={{ entries: ACTIVITY, truncated: false }} now={NOW} />);
 
     const actual = screen
       .getAllByRole('listitem')
@@ -76,7 +76,9 @@ describe('ActivityTimeline', () => {
   });
 
   test('given a time focused, should show the absolute time in a tooltip', async () => {
-    render(<ActivityTimeline activity={ACTIVITY.slice(1, 2)} now={NOW} />);
+    render(
+      <ActivityTimeline activity={{ entries: ACTIVITY.slice(1, 2), truncated: false }} now={NOW} />,
+    );
     fireEvent.focus(screen.getByText('2 days ago'));
 
     const actual = (await screen.findByRole('tooltip')).textContent;
@@ -87,7 +89,7 @@ describe('ActivityTimeline', () => {
 
   test.each([
     ['still loading', undefined, 'Loading activity…'],
-    ['empty', [], 'No notifications have been sent yet.'],
+    ['empty', { entries: [], truncated: false }, 'No notifications have been sent yet.'],
   ] as const)('given activity %s, should say so', (_label, activity, expected) => {
     render(<ActivityTimeline activity={activity} now={NOW} />);
 
@@ -96,8 +98,29 @@ describe('ActivityTimeline', () => {
     expect(actual).toEqual(true);
   });
 
+  test('given older entries left out, should say the list is only the latest ones', () => {
+    render(<ActivityTimeline activity={{ entries: ACTIVITY, truncated: true }} now={NOW} />);
+
+    const actual =
+      screen.queryByText('Showing the latest 3 entries. Older ones are not shown.') !== null;
+    const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given every entry shown, should not claim any are left out', () => {
+    render(<ActivityTimeline activity={{ entries: ACTIVITY, truncated: false }} now={NOW} />);
+
+    const actual = screen.queryByText(/Older ones are not shown/u) !== null;
+    const expected = false;
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given activity, should have no detectable accessibility violations', async () => {
-    const { container } = render(<ActivityTimeline activity={ACTIVITY} now={NOW} />);
+    const { container } = render(
+      <ActivityTimeline activity={{ entries: ACTIVITY, truncated: false }} now={NOW} />,
+    );
 
     const actual = await findAxeViolations(container);
     const expected: readonly string[] = [];
@@ -109,7 +132,9 @@ describe('ActivityTimeline', () => {
 describe('ActivityDialog', () => {
   test('given it is closed, should not ask for activity, and once opened should ask for this request', () => {
     query.mockReturnValue(undefined);
-    render(<ActivityDialog requestId={'request_1' as Id<'borrowRequests'>} toolName="Tent" />);
+    render(
+      <ActivityDialog requestId={'request_1' as Id<'borrowRequests'>} toolName="Tent" now={NOW} />,
+    );
     const closed = query.mock.calls.map(([, args]) => args);
     fireEvent.click(screen.getByRole('button', { name: 'Activity for Tent' }));
     const last = query.mock.calls.at(-1) ?? [];

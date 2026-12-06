@@ -83,4 +83,6 @@ export const toActivityOutcome = (
 
 /** When the outcome happened: an unconfirmed claim dates from the end of its lease. */
 export const activityTime = (delivery: ActivityDelivery, { now }: Readonly<{ now: number }>) =>
-  delivery.status === 'claimed' && delivery.leaseUntil <= now ? delivery.leaseUntil : delivery.at;
+  delivery.status === 'claimed' && toActivityOutcome(delivery, { now }) === 'unconfirmed'
+    ? delivery.leaseUntil
+    : delivery.at;

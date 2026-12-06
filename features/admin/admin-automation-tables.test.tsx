@@ -19,7 +19,6 @@ const noop = () => undefined;
 
 const DELIVERIES: readonly AdminDelivery[] = [
   {
-    requestId: 'request_1' as Id<'borrowRequests'>,
     tool: { name: 'Tent' },
     activity: {
       activityId: 'event_1' as Id<'automationEvents'>,
@@ -30,7 +29,6 @@ const DELIVERIES: readonly AdminDelivery[] = [
     errorCode: 'http_5xx',
   },
   {
-    requestId: 'request_2' as Id<'borrowRequests'>,
     tool: { name: 'Ladder' },
     activity: {
       activityId: 'event_2' as Id<'automationEvents'>,

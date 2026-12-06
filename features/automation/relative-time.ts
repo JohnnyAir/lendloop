@@ -13,6 +13,7 @@ const TIMESTAMP = new Intl.DateTimeFormat('en-GB', {
 });
 
 const DAY_SECONDS = 86_400;
+const MINUTE = ['minute', 60] as const;
 
 /** Units from the largest down, each with its length in seconds; a month is an average one. */
 const UNITS = [
@@ -21,7 +22,7 @@ const UNITS = [
   ['week', 7 * DAY_SECONDS],
   ['day', DAY_SECONDS],
   ['hour', 3_600],
-  ['minute', 60],
+  MINUTE,
 ] as const satisfies readonly (readonly [Intl.RelativeTimeFormatUnit, number])[];
 
 /**
@@ -31,7 +32,8 @@ const UNITS = [
 export const formatRelativeTime = (at: number, { now }: Readonly<{ now: number }>): string => {
   const seconds = (at - now) / 1_000;
   if (Math.abs(seconds) < 60) return 'just now';
-  const [unit, size] = UNITS.find(([, length]) => Math.abs(seconds) >= length) ?? UNITS[5];
+  // At least a minute has passed, so the minute unit always matches; MINUTE only satisfies types.
+  const [unit, size] = UNITS.find(([, length]) => Math.abs(seconds) >= length) ?? MINUTE;
   return RELATIVE.format(Math.trunc(seconds / size), unit);
 };
 

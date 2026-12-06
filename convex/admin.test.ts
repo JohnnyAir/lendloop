@@ -288,7 +288,7 @@ describe('admin.listLoans', () => {
         startDate: day(-1),
         endDate: day(1),
         phase: 'on_loan',
-        lastDeliveryStatus: 'none',
+        latestActivity: null,
       },
     ];
 
@@ -312,7 +312,7 @@ describe('admin.listLoans', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given several automation events, should report the latest one', async () => {
+  test('given several automation events, should report the newest one', async () => {
     const s = await setup();
     const loan = await insertRequest(s, { from: -5, to: -2, state: APPROVED });
     await insertEvent(s.t, {
@@ -332,8 +332,8 @@ describe('admin.listLoans', () => {
         asOf: today,
         paginationOpts: PAGE,
       })
-    ).page.map(({ lastDeliveryStatus }) => lastDeliveryStatus);
-    const expected = ['failed'];
+    ).page.map(({ latestActivity }) => latestActivity?.delivery);
+    const expected = [{ status: 'failed', at: 0 }];
 
     expect(actual).toEqual(expected);
   });
@@ -472,7 +472,6 @@ describe('admin.listAutomationFailures', () => {
     const expected = {
       failed: [
         {
-          requestId,
           tool: { name: TOOL.name },
           activity: {
             activityId: expect.any(String) as unknown,
@@ -483,7 +482,6 @@ describe('admin.listAutomationFailures', () => {
           errorCode: 'http_4xx',
         },
         {
-          requestId,
           tool: { name: TOOL.name },
           activity: {
             activityId: expect.any(String) as unknown,

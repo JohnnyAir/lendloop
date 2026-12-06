@@ -69,8 +69,9 @@ export const AdminAutomation = () => {
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">Awaiting confirmation</h2>
         <p className="text-sm text-muted-foreground">
-          Claimed by n8n. Once the claim expires without a confirmation, it shows as not confirmed
-          and the next run retries it.
+          Claimed by n8n but not confirmed yet. If the claim expires unconfirmed, a notification
+          moves to Failed deliveries; a reminder is not resent that day and stays here as not
+          confirmed.
         </p>
         <Deliveries status="claimed" now={now} />
       </section>

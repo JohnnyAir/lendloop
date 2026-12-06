@@ -7,6 +7,7 @@ import { toActivity, type Activity } from '../model/activity.ts';
 /** The most activity rows one request's timeline shows, newest first. */
 export const ACTIVITY_LIMIT = 20;
 
+/** What a party sees of an automation row; mirrors `Activity` in model/activity.ts. */
 export const activityValidator = v.object({
   activityId: v.id('automationEvents'),
   notice: v.union(
@@ -40,9 +41,22 @@ export const latestActivity = async (
   return row === null ? null : toActivity(row);
 };
 
-/** A request's notifications and reminders, newest first, at most ACTIVITY_LIMIT. */
+export const activityPageValidator = v.object({
+  entries: v.array(activityValidator),
+  truncated: v.boolean(),
+});
+
+/**
+ * A request's notifications and reminders, newest first, at most ACTIVITY_LIMIT. `truncated`
+ * says older rows exist, so a reader is never shown part of the history as all of it.
+ */
 export const listActivity = async (
   ctx: QueryCtx,
   requestId: Id<'borrowRequests'>,
-): Promise<readonly Activity<Id<'automationEvents'>>[]> =>
-  (await byRequest(ctx, requestId).take(ACTIVITY_LIMIT)).map(toActivity);
+): Promise<{ entries: Activity<Id<'automationEvents'>>[]; truncated: boolean }> => {
+  const rows = await byRequest(ctx, requestId).take(ACTIVITY_LIMIT + 1);
+  return {
+    entries: rows.slice(0, ACTIVITY_LIMIT).map(toActivity),
+    truncated: rows.length > ACTIVITY_LIMIT,
+  };
+};

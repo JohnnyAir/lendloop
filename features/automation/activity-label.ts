@@ -31,7 +31,10 @@ const TONE: Readonly<Record<ActivityOutcome, ActivityTone>> = {
 
 const capitalise = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-const notificationText = (outcome: ActivityOutcome, party: string, event: string): string => {
+const notificationText = (
+  outcome: ActivityOutcome,
+  { party, event }: Readonly<{ party: string; event: string }>,
+): string => {
   switch (outcome) {
     case 'queued':
     case 'sending':
@@ -65,6 +68,9 @@ export const toActivityLabel = (
   const text =
     notice.kind === 'overdue_reminder'
       ? REMINDER_TEXT[outcome]
-      : notificationText(outcome, PARTY[notice.recipient], EVENT[notice.event.status]);
+      : notificationText(outcome, {
+          party: PARTY[notice.recipient],
+          event: EVENT[notice.event.status],
+        });
   return { text, tone: TONE[outcome], at: activityTime(delivery, { now }) };
 };

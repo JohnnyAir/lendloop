@@ -4,7 +4,12 @@ import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, type QueryCtx } from './_generated/server';
 import { categoryValidator, requestStateValidator } from './schema.ts';
-import { activityValidator, latestActivity, listActivity } from './lib/activity.ts';
+import {
+  activityPageValidator,
+  activityValidator,
+  latestActivity,
+  listActivity,
+} from './lib/activity.ts';
 import { requireRequestParty, requireRequestViewer } from './lib/auth.ts';
 import { userMutation, userQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
@@ -210,10 +215,10 @@ export const listIncoming = userQuery({
  */
 export const activity = userQuery({
   args: { requestId: v.id('borrowRequests') },
-  returns: v.array(activityValidator),
+  returns: activityPageValidator,
   handler: async (ctx, { requestId }) => {
     const request = await requireRequestViewer(ctx, { requestId, user: ctx.user });
-    return [...(await listActivity(ctx, request._id))];
+    return listActivity(ctx, request._id);
   },
 });
 

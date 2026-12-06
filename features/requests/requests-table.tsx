@@ -128,6 +128,7 @@ export const RequestsTable = <T extends RequestRow>({
                         <ActivityDialog
                           requestId={request.requestId}
                           toolName={request.tool.name}
+                          now={now}
                         />
                         {actions.map((action) => (
                           <RequestAction

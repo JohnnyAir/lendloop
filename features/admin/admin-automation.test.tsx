@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { getFunctionName } from 'convex/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { api } from '@/convex/_generated/api';
@@ -32,6 +32,15 @@ describe('AdminAutomation', () => {
       ['admin:listAutomationFailures', { status: 'claimed' }, options],
       ['admin:listWorkflowFailures', {}, options],
     ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the tab opens, should say an unconfirmed reminder is not resent', () => {
+    render(<AdminAutomation />);
+
+    const actual = screen.queryByText(/a reminder is not resent that day/u) !== null;
+    const expected = true;
 
     expect(actual).toEqual(expected);
   });

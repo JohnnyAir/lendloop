@@ -31,10 +31,17 @@ export const requireUser = async (ctx: QueryCtx): Promise<Doc<'users'>> => {
   return user;
 };
 
+/** True when the user row holds the admin role. The only place the admin rule is written. */
+export const isAdmin = (user: Doc<'users'>): boolean => user.role === 'admin';
+
+/** True when the user is the request's owner or borrower. */
+const isRequestParty = (request: Doc<'borrowRequests'>, userId: Id<'users'>): boolean =>
+  request.ownerId === userId || request.borrowerId === userId;
+
 /** The caller's user row if it holds the admin role now; the role is read on every call. */
 export const requireAdmin = async (ctx: QueryCtx): Promise<Doc<'users'>> => {
   const user = await requireUser(ctx);
-  if (user.role !== 'admin') throw appError('FORBIDDEN');
+  if (!isAdmin(user)) throw appError('FORBIDDEN');
   return user;
 };
 
@@ -64,9 +71,7 @@ export const requireRequestParty = async (
   }: Readonly<{ requestId: Id<'borrowRequests'>; userId: Id<'users'>; party: Party }>,
 ): Promise<Doc<'borrowRequests'>> => {
   const request = await ctx.db.get('borrowRequests', requestId);
-  if (request === null || (request.ownerId !== userId && request.borrowerId !== userId)) {
-    throw appError('NOT_FOUND');
-  }
+  if (request === null || !isRequestParty(request, userId)) throw appError('NOT_FOUND');
   const partyId = party === 'owner' ? request.ownerId : request.borrowerId;
   if (partyId !== userId) throw appError('FORBIDDEN');
   return request;
@@ -81,7 +86,8 @@ export const requireRequestViewer = async (
   { requestId, user }: Readonly<{ requestId: Id<'borrowRequests'>; user: Doc<'users'> }>,
 ): Promise<Doc<'borrowRequests'>> => {
   const request = await ctx.db.get('borrowRequests', requestId);
-  const isParty = request?.ownerId === user._id || request?.borrowerId === user._id;
-  if (request === null || !(isParty || user.role === 'admin')) throw appError('NOT_FOUND');
+  if (request === null || !(isRequestParty(request, user._id) || isAdmin(user))) {
+    throw appError('NOT_FOUND');
+  }
   return request;
 };
