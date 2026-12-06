@@ -18,8 +18,13 @@ export type WorkflowNode = Readonly<{
   credentials?: Readonly<Record<string, Json>>;
 }>;
 
+type Connection = Readonly<{ node?: string }>;
+
 type Workflow = Readonly<{
   nodes?: readonly WorkflowNode[];
+  connections?: Readonly<
+    Record<string, Readonly<{ main?: readonly (readonly Connection[] | null)[] }>>
+  >;
   pinData?: Readonly<Record<string, Json>>;
   settings?: Readonly<{ errorWorkflow?: string }>;
 }>;
@@ -116,9 +121,21 @@ const checkRetry = (node: WorkflowNode): readonly string[] =>
     ? [`${labelNode(node)}: HTTP Request must enable "Retry On Fail"`]
     : [];
 
-/** `continueOnFail` / non-stopping `onError` swallow failures before the error workflow sees them. */
-const checkFailureHandling = (node: WorkflowNode): readonly string[] =>
-  node.continueOnFail === true || (node.onError !== undefined && node.onError !== 'stopWorkflow')
+/** A single-output node whose error output (output 1) leads somewhere handles its failures. */
+const hasWiredErrorOutput = (workflow: Workflow, node: WorkflowNode): boolean =>
+  node.onError === 'continueErrorOutput' &&
+  node.name !== undefined &&
+  (workflow.connections?.[node.name]?.main?.[1]?.length ?? 0) > 0;
+
+/**
+ * `continueOnFail` and `onError` swallow failures before the error workflow sees them, unless
+ * the node sends them down a connected error output.
+ */
+const checkFailureHandling = (workflow: Workflow, node: WorkflowNode): readonly string[] =>
+  node.continueOnFail === true ||
+  (node.onError !== undefined &&
+    node.onError !== 'stopWorkflow' &&
+    !hasWiredErrorOutput(workflow, node))
     ? [`${labelNode(node)}: failures must stop the workflow so the error workflow runs`]
     : [];
 
@@ -137,7 +154,7 @@ export const checkWorkflow = (workflow: Workflow): readonly string[] => {
       ...checkParameters(node),
       ...checkCredentials(node),
       ...checkRetry(node),
-      ...checkFailureHandling(node),
+      ...checkFailureHandling(workflow, node),
     ]),
   ];
 };

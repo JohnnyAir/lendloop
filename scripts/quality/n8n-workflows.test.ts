@@ -206,6 +206,28 @@ describe('checkWorkflow', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given a node that sends errors to a connected error output, should accept it', () => {
+    const actual = checkWorkflow({
+      ...createWorkflow({ nodes: [{ ...createHttpNode(), onError: 'continueErrorOutput' }] }),
+      connections: { 'Call Convex': { main: [[], [{ node: 'Report failure' }]] } },
+    });
+    const expected: readonly string[] = [];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an error output that leads nowhere, should report it', () => {
+    const actual = checkWorkflow({
+      ...createWorkflow({ nodes: [{ ...createHttpNode(), onError: 'continueErrorOutput' }] }),
+      connections: { 'Call Convex': { main: [[{ node: 'Next' }], []] } },
+    });
+    const expected = [
+      'node "Call Convex": failures must stop the workflow so the error workflow runs',
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given inline credential data, should report it', () => {
     const actual = checkWorkflow(
       createWorkflow({

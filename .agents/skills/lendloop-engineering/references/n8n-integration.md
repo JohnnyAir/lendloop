@@ -80,4 +80,6 @@ idempotent and observable.
   ids. `settings.errorWorkflow` holds an instance-specific id, so the README's
   import steps must say how to re-link it after import.
 - Failures must stop the workflow so the error workflow runs: `guard:n8n`
-  rejects `continueOnFail` and any `onError` other than `stopWorkflow`.
+  rejects `continueOnFail` and any `onError` other than `stopWorkflow`, except
+  `continueErrorOutput` on a node whose error output is connected (the error
+  workflow uses it so an SMTP outage still records the failure in Convex).
