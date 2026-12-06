@@ -237,7 +237,8 @@ Each reminder runs as its own execution, so a retry repeats only that loan's
 claim or email, and one loan that keeps failing (a rejected address, say) is
 reported without resending to, or blocking, the other borrowers. A reminder
 whose run stops after its claim is marked `failed` (`lease_expired`) in Convex
-when the 15-minute lease ends. The error workflow sends the alert first and
+when the 15-minute lease ends; re-running `overdue-reminders` the same day
+claims it again. The error workflow sends the alert first and
 records the failure in Convex whether or not the alert went out, so an SMTP
 outage still shows in Convex and a Convex outage still reaches the operator.
 
@@ -274,7 +275,8 @@ Convex's retry then gets `busy` until the run completes or its lease expires.
 4. Open each email node and pick the `LendLoop SMTP` credential (imports refer
    to it by id, which differs per instance). If you imported under other ids,
    set **Settings → Error workflow** to `error-handler` in the three business
-   workflows, and point **Send each reminder** at `overdue-reminder-send`.
+   workflows, point **Send each reminder** at `overdue-reminder-send`, and set that
+   workflow's allowed caller to the `overdue-reminders` id.
 5. Publish (activate) all four workflows. n8n 2.x runs an error workflow or a
    sub-workflow only when it is published, so an unpublished `error-handler`
    means failed runs are not reported:

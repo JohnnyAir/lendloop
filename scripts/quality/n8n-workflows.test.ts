@@ -206,9 +206,24 @@ describe('checkWorkflow', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a node that sends errors to a connected error output, should accept it', () => {
+  const ERROR_TRIGGER_NODE: WorkflowNode = {
+    name: 'Error Trigger',
+    type: 'n8n-nodes-base.errorTrigger',
+  };
+  const REPORT_NODE: WorkflowNode = { name: 'Report failure', type: 'n8n-nodes-base.code' };
+  const SWALLOWED = [
+    'node "Call Convex": failures must stop the workflow so the error workflow runs',
+  ];
+
+  test('given the error workflow sending errors to a connected error output, should accept it', () => {
     const actual = checkWorkflow({
-      ...createWorkflow({ nodes: [{ ...createHttpNode(), onError: 'continueErrorOutput' }] }),
+      ...createWorkflow({
+        nodes: [
+          ERROR_TRIGGER_NODE,
+          { ...createHttpNode(), onError: 'continueErrorOutput' },
+          REPORT_NODE,
+        ],
+      }),
       connections: { 'Call Convex': { main: [[], [{ node: 'Report failure' }]] } },
     });
     const expected: readonly string[] = [];
@@ -216,14 +231,28 @@ describe('checkWorkflow', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given an error output that leads nowhere, should report it', () => {
+  test.each([
+    [
+      'a business workflow with a connected error output',
+      [{ ...createHttpNode(), onError: 'continueErrorOutput' }, REPORT_NODE],
+      [[], [{ node: 'Report failure' }]],
+    ],
+    [
+      'an error output that leads nowhere',
+      [ERROR_TRIGGER_NODE, { ...createHttpNode(), onError: 'continueErrorOutput' }, REPORT_NODE],
+      [[{ node: 'Report failure' }], []],
+    ],
+    [
+      'an error output that leads to a missing node',
+      [ERROR_TRIGGER_NODE, { ...createHttpNode(), onError: 'continueErrorOutput' }],
+      [[], [{ node: 'Renamed away' }]],
+    ],
+  ] as const)('given %s, should report it', (_label, nodes, main) => {
     const actual = checkWorkflow({
-      ...createWorkflow({ nodes: [{ ...createHttpNode(), onError: 'continueErrorOutput' }] }),
-      connections: { 'Call Convex': { main: [[{ node: 'Next' }], []] } },
+      ...createWorkflow({ nodes }),
+      connections: { 'Call Convex': { main } },
     });
-    const expected = [
-      'node "Call Convex": failures must stop the workflow so the error workflow runs',
-    ];
+    const expected = SWALLOWED;
 
     expect(actual).toEqual(expected);
   });

@@ -35,7 +35,12 @@ type Workflow = Readonly<{
   name: string;
   nodes: readonly Node[];
   connections: Connections;
-  settings: Readonly<{ errorWorkflow?: string; timezone?: string }>;
+  settings: Readonly<{
+    errorWorkflow?: string;
+    timezone?: string;
+    callerPolicy?: string;
+    callerIds?: string;
+  }>;
 }>;
 
 const readWorkflow = (name: string): Workflow =>
@@ -129,13 +134,11 @@ afterEach(() => {
 });
 
 describe('request-notification "Verify signature"', () => {
-  const signed = (
-    { body = PAYLOAD_TEXT, path = WEBHOOK_PATH, secret = TEST_SECRET } = {} as Readonly<{
-      body?: string;
-      path?: string;
-      secret?: string;
-    }>,
-  ) =>
+  const signed = ({
+    body = PAYLOAD_TEXT,
+    path = WEBHOOK_PATH,
+    secret = TEST_SECRET,
+  }: Readonly<{ body?: string; path?: string; secret?: string }> = {}) =>
     signRequest({
       secret,
       now: NOW_SECONDS * 1000,
@@ -381,7 +384,7 @@ describe('signing requests to Convex', () => {
           path,
           body: new TextEncoder().encode(body),
         }),
-        parsed: PARSERS[path]?.(JSON.parse(body)) !== null,
+        parsed: PARSERS[path] !== undefined && PARSERS[path](JSON.parse(body)) !== null,
       };
       const expected = { routed: true, verified: { ok: true }, parsed: true };
 
@@ -413,6 +416,18 @@ describe('signing requests to Convex', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given a page that came back with a cursor, should ask for the next page with it', async () => {
+    const result = (await runCode(codeOf(REMINDERS, 'Sign page request'), {
+      env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
+      input: [{ json: { nextCursor: 'page-2' } }],
+    })) as readonly Item[];
+
+    const actual = result[0]?.json.body;
+    const expected = JSON.stringify({ cursor: 'page-2' });
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given the first page, should ask for it with a null cursor', async () => {
     const result = (await runCode(codeOf(REMINDERS, 'Sign page request'), {
       env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
@@ -428,22 +443,61 @@ describe('signing requests to Convex', () => {
 
 describe('workflow wiring', () => {
   test.each([
-    [NOTIFICATION, 'Signature valid?', [['Sign claim'], ['Respond 401']]],
+    [NOTIFICATION.name, NOTIFICATION, 'Signature valid?', [['Sign claim'], ['Respond 401']]],
     [
+      NOTIFICATION.name,
       NOTIFICATION,
       'Claim decision',
       [['Render email'], ['Respond 200 skipped'], ['Respond 503 busy']],
     ],
-    [NOTIFICATION, 'Convex: complete', [['Respond 200 sent']]],
-    [REMINDERS, 'Convex: overdue loans', [['Split loans', 'More pages?']]],
-    [REMINDERS, 'More pages?', [['Sign page request']]],
-    [REMINDERS, 'Split loans', [['Send each reminder']]],
-    [REMINDER_SEND, 'Claimed?', [['Render reminder']]],
-    [ERRORS, 'Classify failure', [['Send operator alert']]],
-    [ERRORS, 'Send operator alert', [['Sign failure report'], ['Sign failure report']]],
-  ] as const)('given %s "%s", should lead to the expected nodes', (workflow, node, outputs) => {
-    const actual = outputsOf(workflow, node);
-    const expected = outputs;
+    [NOTIFICATION.name, NOTIFICATION, 'Convex: complete', [['Respond 200 sent']]],
+    [REMINDERS.name, REMINDERS, 'Convex: overdue loans', [['Split loans', 'More pages?']]],
+    [REMINDERS.name, REMINDERS, 'More pages?', [['Sign page request']]],
+    [REMINDERS.name, REMINDERS, 'Split loans', [['Send each reminder']]],
+    [REMINDER_SEND.name, REMINDER_SEND, 'Claimed?', [['Render reminder']]],
+    [ERRORS.name, ERRORS, 'Classify failure', [['Send operator alert']]],
+    [
+      ERRORS.name,
+      ERRORS,
+      'Send operator alert',
+      [['Sign failure report'], ['Sign failure report']],
+    ],
+  ] as const)(
+    'given %s "%s", should lead to the expected nodes',
+    (_name, workflow, node, outputs) => {
+      const actual = outputsOf(workflow, node);
+      const expected = outputs;
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  test.each([
+    [{ nextCursor: 'page-2' }, true],
+    [{ nextCursor: null }, false],
+    [{}, false],
+  ])('given a page with %o, should decide whether to fetch more: %s', (page, more) => {
+    const node = REMINDERS.nodes.find(({ name }) => name === 'More pages?');
+    const conditions = node?.parameters.conditions as
+      Readonly<{ conditions: readonly Readonly<{ leftValue: string }>[] }> | undefined;
+    const expression = conditions?.conditions[0]?.leftValue ?? '';
+    const evaluate = new Function(
+      '$json',
+      `return ${expression.replace(/^=\{\{(.*)\}\}$/s, '$1')};`,
+    );
+
+    const actual = evaluate(page) as unknown;
+    const expected = more;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the reminder sub-workflow, should accept calls only from the daily run', () => {
+    const actual = {
+      callerPolicy: REMINDER_SEND.settings.callerPolicy,
+      callerIds: REMINDER_SEND.settings.callerIds,
+    };
+    const expected = { callerPolicy: 'workflowsFromAList', callerIds: REMINDERS.id };
 
     expect(actual).toEqual(expected);
   });
@@ -500,7 +554,6 @@ describe('request-notification "Render email"', () => {
     expect(actual).toEqual(expected);
   });
 
-  // Built from the Convex constants, so a new type or reason fails here until it has a template.
   const SUBJECTS: Readonly<Record<string, string>> = {
     'request.created': 'New request to borrow your Drill',
     'request.approved': 'Approved: Drill',
@@ -515,6 +568,7 @@ describe('request-notification "Render email"', () => {
     'request.declined': DECLINE_REASONS,
     'request.cancelled': CANCEL_REASONS,
   };
+  // Built from the Convex constants, so a new type or reason fails here until it has a template.
   const TEMPLATE_ROWS = NOTIFICATION_TYPES.flatMap((type) =>
     (WITH_REASONS[type] ?? [undefined]).map((reason) => [type, reason] as const),
   );

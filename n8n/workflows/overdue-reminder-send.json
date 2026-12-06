@@ -265,7 +265,8 @@
     "errorWorkflow": "lendloopErrorWf1",
     "saveDataSuccessExecution": "none",
     "saveManualExecutions": false,
-    "callerPolicy": "workflowsFromSameOwner"
+    "callerPolicy": "workflowsFromAList",
+    "callerIds": "lendloopRemindWf"
   },
   "pinData": {},
   "tags": []

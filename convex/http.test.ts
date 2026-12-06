@@ -188,6 +188,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 describe('signature checks on every endpoint', () => {
@@ -547,45 +548,33 @@ describe('overdue reminders', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a reminder whose lease expired, should let the next run claim it', async () => {
+  test('given a claimed reminder that is never completed, should mark it failed when the lease ends and let a same-day re-run claim it', async () => {
+    vi.useFakeTimers({ now: Date.now() });
     const seeded = await setup();
     const loanId = await insertLoan(seeded, { from: -5, to: -2 });
+    const eventKey = `reminder:${loanId}:${today}`;
     await send(seeded.t, CLAIM, reminderClaim(loanId));
-    await seeded.t.run(async (ctx) => {
-      const [event] = await ctx.db.query('automationEvents').collect();
-      if (event !== undefined) {
-        await ctx.db.patch('automationEvents', event._id, {
-          delivery: { status: 'claimed', attempts: 1, leaseUntil: Date.now() - 1 },
-        });
-      }
-    });
 
-    const actual = (await send(seeded.t, CLAIM, reminderClaim(loanId))).body;
-    const expected = { decision: 'proceed', eventKey: `reminder:${loanId}:${today}` };
+    vi.advanceTimersByTime(LEASE_MS + 1);
+    await seeded.t.finishInProgressScheduledFunctions();
+    const [expired] = await readEvents(seeded.t);
+    const listed = (await send(seeded.t, OVERDUE, { cursor: null })).body as OverduePage;
+    const rerun = await send(seeded.t, CLAIM, reminderClaim(loanId));
+    const actual = {
+      expired: {
+        status: expired?.delivery.status,
+        errorCode: expired?.delivery.status === 'failed' ? expired.delivery.errorCode : undefined,
+      },
+      listed: listed.loans.map(({ requestId }) => requestId),
+      rerun: rerun.body,
+    };
+    const expected = {
+      expired: { status: 'failed', errorCode: 'lease_expired' },
+      listed: [loanId],
+      rerun: { decision: 'proceed', eventKey },
+    };
 
     expect(actual).toEqual(expected);
-  });
-
-  test('given a claimed reminder that is never completed, should mark it failed when the lease ends', async () => {
-    vi.useFakeTimers({ now: Date.now() });
-    try {
-      const seeded = await setup();
-      const loanId = await insertLoan(seeded, { from: -5, to: -2 });
-      await send(seeded.t, CLAIM, reminderClaim(loanId));
-
-      vi.advanceTimersByTime(LEASE_MS + 1);
-      await seeded.t.finishInProgressScheduledFunctions();
-      const [event] = await readEvents(seeded.t);
-      const actual = {
-        status: event?.delivery.status,
-        errorCode: event?.delivery.status === 'failed' ? event.delivery.errorCode : undefined,
-      };
-      const expected = { status: 'failed', errorCode: 'lease_expired' };
-
-      expect(actual).toEqual(expected);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   test.each([

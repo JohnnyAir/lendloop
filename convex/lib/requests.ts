@@ -1,6 +1,6 @@
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
-import type { MutationCtx, QueryCtx } from '../_generated/server';
+import type { ActionCtx, MutationCtx, QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
 import {
   blockedRange,
@@ -222,3 +222,16 @@ export const cancelForRemovedListing = async (
     now,
   });
 };
+
+/**
+ * Schedules the check that marks a delivery failed (`lease_expired`) if it is still claimed when
+ * its lease ends, so a send n8n never completes cannot look in progress forever.
+ */
+export const scheduleLeaseExpiry = (
+  ctx: Pick<MutationCtx | ActionCtx, 'scheduler'>,
+  { eventId, at }: Readonly<{ eventId: Id<'automationEvents'>; at: number }>,
+) =>
+  ctx.scheduler.runAt(at, internal.automation.recordFailure, {
+    eventId,
+    errorCode: 'lease_expired',
+  });

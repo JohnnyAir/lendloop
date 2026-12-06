@@ -121,15 +121,29 @@ const checkRetry = (node: WorkflowNode): readonly string[] =>
     ? [`${labelNode(node)}: HTTP Request must enable "Retry On Fail"`]
     : [];
 
-/** A single-output node whose error output (output 1) leads somewhere handles its failures. */
-const hasWiredErrorOutput = (workflow: Workflow, node: WorkflowNode): boolean =>
-  node.onError === 'continueErrorOutput' &&
-  node.name !== undefined &&
-  (workflow.connections?.[node.name]?.main?.[1]?.length ?? 0) > 0;
+const isErrorWorkflow = (workflow: Workflow): boolean =>
+  (workflow.nodes ?? []).some(({ type }) => type === ERROR_TRIGGER);
 
 /**
- * `continueOnFail` and `onError` swallow failures before the error workflow sees them, unless
- * the node sends them down a connected error output.
+ * In the error workflow only, a single-output node may send failures down its error output
+ * (output 1) when that output leads to nodes that exist: the operator alert uses it so the
+ * failure is still recorded in Convex when the alert cannot be sent.
+ */
+const hasWiredErrorOutput = (workflow: Workflow, node: WorkflowNode): boolean => {
+  const targets =
+    node.name === undefined ? [] : (workflow.connections?.[node.name]?.main?.[1] ?? []);
+  const names = new Set((workflow.nodes ?? []).map(({ name }) => name));
+  return (
+    isErrorWorkflow(workflow) &&
+    node.onError === 'continueErrorOutput' &&
+    targets.length > 0 &&
+    targets.every(({ node: target }) => names.has(target))
+  );
+};
+
+/**
+ * `continueOnFail` and `onError` swallow failures before the error workflow sees them, except
+ * for a connected error output inside the error workflow itself.
  */
 const checkFailureHandling = (workflow: Workflow, node: WorkflowNode): readonly string[] =>
   node.continueOnFail === true ||
@@ -142,12 +156,11 @@ const checkFailureHandling = (workflow: Workflow, node: WorkflowNode): readonly 
 /** Policy violations in one exported n8n workflow (see n8n-integration.md). */
 export const checkWorkflow = (workflow: Workflow): readonly string[] => {
   const nodes = workflow.nodes ?? [];
-  const isErrorWorkflow = nodes.some(({ type }) => type === ERROR_TRIGGER);
   return [
     ...(Object.keys(workflow.pinData ?? {}).length > 0
       ? ['pinData must be empty (exports can carry real sample data)']
       : []),
-    ...(isErrorWorkflow || (workflow.settings?.errorWorkflow ?? '') !== ''
+    ...(isErrorWorkflow(workflow) || (workflow.settings?.errorWorkflow ?? '') !== ''
       ? []
       : ['settings.errorWorkflow must be set so failed runs are visible']),
     ...nodes.flatMap((node) => [
