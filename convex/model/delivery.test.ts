@@ -68,6 +68,11 @@ describe('completeDelivery', () => {
       { outcome: 'delivered', delivery: { status: 'delivered', attempts: 5, deliveredAt: NOW } },
     ],
     ['a delivered delivery', delivered, { outcome: 'already_delivered', delivery: delivered }],
+    [
+      'a claim released when its lease ended',
+      { status: 'queued', attempts: 1 } as const,
+      { outcome: 'delivered', delivery: { status: 'delivered', attempts: 1, deliveredAt: NOW } },
+    ],
     ['an unclaimed delivery', queued, { outcome: 'not_claimed' }],
     [
       'a failed delivery no run claimed',

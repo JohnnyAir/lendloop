@@ -235,3 +235,12 @@ export const scheduleLeaseExpiry = (
     eventId,
     errorCode: 'lease_expired',
   });
+
+/**
+ * Schedules the release of a request notification's claim when its lease ends, so a send n8n
+ * never completed goes back to the queue for Convex's next retry.
+ */
+export const scheduleClaimRelease = (
+  ctx: Pick<MutationCtx, 'scheduler'>,
+  { eventId, at }: Readonly<{ eventId: Id<'automationEvents'>; at: number }>,
+) => ctx.scheduler.runAt(at, internal.automation.releaseExpiredClaim, { eventId });

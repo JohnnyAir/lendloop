@@ -1,5 +1,6 @@
 // @vitest-environment edge-runtime
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { LEASE_MS, type Delivery } from './model/delivery.ts';
 import { addDays, toLocalDate, type IsoDate } from './model/time.ts';
@@ -450,6 +451,74 @@ describe('POST /n8n/deliveries/claim for a request notification', () => {
       delivery: { status: 'queued', attempts: 1 },
       retry: { decision: 'proceed', eventKey: 'notify:x:approved' },
     };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a completion that arrives after the claim was released, should still mark it delivered', async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const seeded = await setup();
+    await insertEvent(seeded, { delivery: { status: 'queued', attempts: 0 } });
+    await send(seeded.t, CLAIM, NOTIFICATION_CLAIM);
+    vi.advanceTimersByTime(LEASE_MS + 1);
+    await seeded.t.finishInProgressScheduledFunctions();
+
+    const completed = await send(seeded.t, COMPLETE, { eventKey: 'notify:x:approved' });
+    const retry = await send(seeded.t, CLAIM, NOTIFICATION_CLAIM);
+    const [event] = await readEvents(seeded.t);
+    const actual = {
+      completed: completed.status,
+      retry: retry.body,
+      status: event?.delivery.status,
+    };
+    const expected = {
+      completed: 200,
+      retry: { decision: 'skip', eventKey: 'notify:x:approved' },
+      status: 'delivered',
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the last attempt gave up during a live claim, should end failed when the lease ends', async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const seeded = await setup();
+    const eventId = await insertEvent(seeded, { delivery: { status: 'queued', attempts: 0 } });
+    await send(seeded.t, CLAIM, NOTIFICATION_CLAIM);
+    await seeded.t.mutation(internal.automation.recordFailure, {
+      eventId,
+      errorCode: 'network_error',
+    });
+
+    vi.advanceTimersByTime(LEASE_MS + 1);
+    await seeded.t.finishInProgressScheduledFunctions();
+    const [event] = await readEvents(seeded.t);
+    const actual = {
+      status: event?.delivery.status,
+      errorCode: event?.delivery.status === 'failed' ? event.delivery.errorCode : undefined,
+    };
+    const expected = { status: 'failed', errorCode: 'lease_expired' };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an expired overdue reminder claim, should not release it to the queue', async () => {
+    const seeded = await setup();
+    const loanId = await insertLoan(seeded, { from: -5, to: -2 });
+    const expired = { status: 'claimed', attempts: 1, leaseUntil: Date.now() - 1 } as const;
+    const eventId = await seeded.t.run((ctx) =>
+      ctx.db.insert('automationEvents', {
+        requestId: loanId,
+        idempotencyKey: `reminder:${loanId}:${today}`,
+        notice: { kind: 'overdue_reminder', date: today },
+        delivery: expired,
+      }),
+    );
+
+    await seeded.t.mutation(internal.automation.releaseExpiredClaim, { eventId });
+    const [event] = await readEvents(seeded.t);
+    const actual = event?.delivery;
+    const expected = expired;
 
     expect(actual).toEqual(expected);
   });
