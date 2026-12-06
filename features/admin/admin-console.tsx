@@ -4,12 +4,13 @@ import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AdminAutomation } from './admin-automation';
 import { AdminListings } from './admin-listings';
 import { AdminLoans } from './admin-loans';
 import { AdminUsers } from './admin-users';
 
 /**
- * Loans, listings and users for admins. A non-admin sees a notice instead of tabs whose
+ * Loans, listings, users and automation problems for admins. A non-admin sees a notice instead of tabs whose
  * queries the server would refuse; the server checks the role on every admin call either way.
  */
 export const AdminConsole = () => {
@@ -34,6 +35,7 @@ export const AdminConsole = () => {
         <TabsTrigger value="loans">Loans</TabsTrigger>
         <TabsTrigger value="listings">Listings</TabsTrigger>
         <TabsTrigger value="users">Users</TabsTrigger>
+        <TabsTrigger value="automation">Automation</TabsTrigger>
       </TabsList>
       <TabsContent value="loans" className="pt-4">
         <AdminLoans />
@@ -43,6 +45,9 @@ export const AdminConsole = () => {
       </TabsContent>
       <TabsContent value="users" className="pt-4">
         <AdminUsers />
+      </TabsContent>
+      <TabsContent value="automation" className="pt-4">
+        <AdminAutomation />
       </TabsContent>
     </Tabs>
   );

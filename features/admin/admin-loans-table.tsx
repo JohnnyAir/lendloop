@@ -10,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ActivityDialog } from '@/features/automation/activity-dialog';
 import type { ListState } from '@/features/lists/list-state';
 import { LoadMoreButton } from '@/features/lists/load-more-button';
 import { DELIVERY_LABELS, LOAN_PHASE_BADGES } from './labels';
@@ -61,7 +62,12 @@ export const AdminLoansTable = ({ state, onLoadMore }: AdminLoansTableProps) => 
                     <TableCell>
                       <Badge variant={phase.variant}>{phase.label}</Badge>
                     </TableCell>
-                    <TableCell>{DELIVERY_LABELS[loan.lastDeliveryStatus]}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        {DELIVERY_LABELS[loan.lastDeliveryStatus]}
+                        <ActivityDialog requestId={loan.requestId} toolName={loan.tool.name} />
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })}

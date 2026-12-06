@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { ACTIVITY_LIMIT } from './lib/activity.ts';
 import { PENDING_PER_TOOL_MAX } from './lib/requests.ts';
 import { removeListing } from './lib/tools.ts';
 import type { RemovalReason, RequestState } from './model/requests.ts';
@@ -97,6 +98,7 @@ const insertRequest = (
 
 const APPROVED = { status: 'approved', approvedAt: 0 } as const;
 const PENDING = { status: 'pending' } as const;
+const APPROVED_EVENT = { status: 'approved' } as const;
 
 const statusOf = async (t: Test, requestId: Id<'borrowRequests'>) =>
   (await t.run((ctx) => ctx.db.get('borrowRequests', requestId)))?.state;
@@ -797,13 +799,27 @@ describe('requests.listMine and requests.listIncoming', () => {
           note: 'Shelf',
           state: PENDING,
           owner: { firstName: 'Alice' },
+          latestActivity: {
+            activityId: expect.any(String) as unknown,
+            notice: { kind: 'request_notification', event: PENDING, recipient: 'owner' },
+            delivery: { status: 'queued', at: expect.any(Number) as unknown },
+          },
         },
       ],
       bobIncoming: [],
       aliceIncoming: ['Carol', 'Bob'],
       aliceIncomingKeys: [
-        ['borrower', 'endDate', 'requestId', 'startDate', 'state', 'tool'],
-        ['borrower', 'endDate', 'note', 'requestId', 'startDate', 'state', 'tool'],
+        ['borrower', 'endDate', 'latestActivity', 'requestId', 'startDate', 'state', 'tool'],
+        [
+          'borrower',
+          'endDate',
+          'latestActivity',
+          'note',
+          'requestId',
+          'startDate',
+          'state',
+          'tool',
+        ],
       ],
       carolIncoming: [fromAlice],
     };
@@ -901,6 +917,99 @@ describe('requests.bookedRanges', () => {
         asOf: label === 'a malformed date' ? 'tomorrow' : today,
       }),
     );
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('requests.activity', () => {
+  /** Bob's request on Alice's drill, approved, with its two notifications and a failed reminder. */
+  const withActivity = async () => {
+    const s = await setup();
+    const requestId = await request(s.bob, { toolId: s.toolId, from: 1, to: 2 });
+    await s.alice.as.mutation(api.requests.approve, { requestId });
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert('automationEvents', {
+        requestId,
+        idempotencyKey: `reminder:${requestId}:${day(3)}`,
+        notice: { kind: 'overdue_reminder', date: day(3) },
+        delivery: { status: 'failed', attempts: 5, failedAt: 9_000, errorCode: 'http_5xx' },
+      });
+    });
+    return { ...s, requestId };
+  };
+
+  test('given a party, should list the request’s activity newest first without codes or keys', async () => {
+    const { bob, requestId } = await withActivity();
+
+    const actual = await bob.as.query(api.requests.activity, { requestId });
+    const expected = [
+      {
+        activityId: expect.any(String) as unknown,
+        notice: { kind: 'overdue_reminder', date: day(3) },
+        delivery: { status: 'failed', at: 9_000 },
+      },
+      {
+        activityId: expect.any(String) as unknown,
+        notice: { kind: 'request_notification', event: APPROVED_EVENT, recipient: 'borrower' },
+        delivery: { status: 'queued', at: expect.any(Number) as unknown },
+      },
+      {
+        activityId: expect.any(String) as unknown,
+        notice: { kind: 'request_notification', event: PENDING, recipient: 'owner' },
+        delivery: { status: 'queued', at: expect.any(Number) as unknown },
+      },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test.each([
+    ['the owner', 'alice', 'allowed'],
+    ['the borrower', 'bob', 'allowed'],
+    ['a neighbour who is not a party', 'carol', 'NOT_FOUND'],
+  ] as const)('given %s, should answer %s', async (_label, who, expected) => {
+    const s = await withActivity();
+
+    const actual = await outcomeOf(
+      s[who].as.query(api.requests.activity, { requestId: s.requestId }),
+    );
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an admin who is not a party, should allow reading the activity', async () => {
+    const s = await withActivity();
+    await s.t.mutation(internal.admin.setRole, { email: 'carol@example.com', role: 'admin' });
+
+    const actual = (await s.carol.as.query(api.requests.activity, { requestId: s.requestId }))
+      .length;
+    const expected = 3;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given more rows than the limit, should return only the newest ACTIVITY_LIMIT', async () => {
+    const { t, bob, requestId } = await withActivity();
+    await t.run(async (ctx) => {
+      await Promise.all(
+        Array.from({ length: ACTIVITY_LIMIT }, (_, index) =>
+          ctx.db.insert('automationEvents', {
+            requestId,
+            idempotencyKey: `reminder:${requestId}:${day(10 + index)}`,
+            notice: { kind: 'overdue_reminder', date: day(10 + index) },
+            delivery: { status: 'delivered', attempts: 1, deliveredAt: index },
+          }),
+        ),
+      );
+    });
+
+    const activity = await bob.as.query(api.requests.activity, { requestId });
+    const actual = { count: activity.length, newest: activity[0]?.notice };
+    const expected = {
+      count: ACTIVITY_LIMIT,
+      newest: { kind: 'overdue_reminder', date: day(10 + ACTIVITY_LIMIT - 1) },
+    };
 
     expect(actual).toEqual(expected);
   });

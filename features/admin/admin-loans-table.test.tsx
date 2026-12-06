@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Id } from '@/convex/_generated/dataModel';
 import { findAxeViolations } from '@/lib/axe.test-helpers';
 import { AdminLoansTable, type AdminLoan } from './admin-loans-table';
+
+vi.mock('convex/react', () => ({ useQuery: () => undefined }));
 
 afterEach(cleanup);
 
@@ -39,7 +41,7 @@ describe('AdminLoansTable', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a loan, should show its parties, dates, phase and last notification', () => {
+  test('given a loan, should show its parties, dates, phase, last notification and activity', () => {
     render(
       <AdminLoansTable
         state={{ status: 'ready', items: [LOAN], more: 'none' }}
@@ -54,7 +56,7 @@ describe('AdminLoansTable', () => {
       'Bob',
       '2027-01-05 to 2027-01-09',
       'Overdue',
-      'Failed',
+      'FailedActivity',
     ];
 
     expect(actual).toEqual(expected);

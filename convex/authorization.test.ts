@@ -60,10 +60,13 @@ const sampleArgs = ({
   'requests:listMine': { paginationOpts: PAGE },
   'requests:listIncoming': { paginationOpts: PAGE },
   'requests:bookedRanges': { toolId, asOf: '2027-01-10' },
+  'requests:activity': { requestId },
   'admin:removeTool': { toolId },
   'admin:listLoans': { status: 'approved', asOf: '2027-01-10', paginationOpts: PAGE },
   'admin:listUsers': { paginationOpts: PAGE },
   'admin:setTrustedLender': { userId, trusted: true },
+  'admin:listAutomationFailures': { status: 'failed', paginationOpts: PAGE },
+  'admin:listWorkflowFailures': { paginationOpts: PAGE },
 });
 
 /** A real tool and request, so id validators accept the sample arguments. */

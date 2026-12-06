@@ -71,3 +71,17 @@ export const requireRequestParty = async (
   if (partyId !== userId) throw appError('FORBIDDEN');
   return request;
 };
+
+/**
+ * The request if the given user is a party to it or an admin. Anyone else gets NOT_FOUND, so
+ * requests cannot be probed.
+ */
+export const requireRequestViewer = async (
+  ctx: QueryCtx,
+  { requestId, user }: Readonly<{ requestId: Id<'borrowRequests'>; user: Doc<'users'> }>,
+): Promise<Doc<'borrowRequests'>> => {
+  const request = await ctx.db.get('borrowRequests', requestId);
+  const isParty = request?.ownerId === user._id || request?.borrowerId === user._id;
+  if (request === null || !(isParty || user.role === 'admin')) throw appError('NOT_FOUND');
+  return request;
+};
