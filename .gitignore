@@ -8,9 +8,10 @@ dist/
 coverage/
 *.tsbuildinfo
 
-# environment: only .env.example is committed
+# environment: only the .env*.example templates are committed
 .env*
 !.env.example
+!.env.convex.example
 
 # local tooling
 .DS_Store

@@ -3,14 +3,26 @@
  * missing or invalid value throws an error that names the variable and never includes a value.
  */
 
-export type EnvName =
-  | 'CLERK_JWT_ISSUER_DOMAIN'
-  | 'N8N_REQUEST_WEBHOOK_URL'
-  | 'N8N_WEBHOOK_SECRET'
-  | 'CONVEX_WEBHOOK_SECRET'
-  | 'LENDLOOP_SEED_ENABLED';
+/** Every variable the deployment needs. `npm run env:convex` checks a deployment against it. */
+export const REQUIRED_ENV_NAMES = [
+  'CLERK_JWT_ISSUER_DOMAIN',
+  'N8N_REQUEST_WEBHOOK_URL',
+  'N8N_WEBHOOK_SECRET',
+  'CONVEX_WEBHOOK_SECRET',
+] as const;
 
-type SecretName = Extract<EnvName, 'N8N_WEBHOOK_SECRET' | 'CONVEX_WEBHOOK_SECRET'>;
+/** Variables a deployment may leave unset. */
+export const OPTIONAL_ENV_NAMES = ['LENDLOOP_SEED_ENABLED'] as const;
+
+export type EnvName = (typeof REQUIRED_ENV_NAMES)[number] | (typeof OPTIONAL_ENV_NAMES)[number];
+
+/** The HMAC secrets Convex shares with n8n. */
+export const SECRET_ENV_NAMES = [
+  'N8N_WEBHOOK_SECRET',
+  'CONVEX_WEBHOOK_SECRET',
+] as const satisfies readonly EnvName[];
+
+type SecretName = (typeof SECRET_ENV_NAMES)[number];
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 

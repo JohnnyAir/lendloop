@@ -15,18 +15,27 @@ const isIgnored = (file: string): boolean => {
 };
 
 describe('.gitignore', () => {
-  test('given environment files, should ignore all of them except .env.example', () => {
+  test('given environment files, should ignore all of them except the example templates', () => {
     const files = [
       '.env',
       '.env.local',
       '.env.production.local',
+      '.env.convex.local',
       '.envrc',
       '.env-prod',
       '.env.example',
+      '.env.convex.example',
     ];
 
     const actual = files.filter(isIgnored);
-    const expected = ['.env', '.env.local', '.env.production.local', '.envrc', '.env-prod'];
+    const expected = [
+      '.env',
+      '.env.local',
+      '.env.production.local',
+      '.env.convex.local',
+      '.envrc',
+      '.env-prod',
+    ];
 
     expect(actual).toEqual(expected);
   });
