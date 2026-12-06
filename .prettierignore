@@ -4,3 +4,4 @@ coverage/
 .next/
 convex/_generated/
 next-env.d.ts
+.convex/
