@@ -5,6 +5,7 @@ import {
   completeDelivery,
   failDelivery,
   nextRetryDelay,
+  releaseDelivery,
   type Delivery,
 } from './delivery.ts';
 
@@ -103,6 +104,24 @@ describe('failDelivery', () => {
     ['a failed delivery', failed, { outcome: 'unchanged' }],
   ])('given %s, should return %j', (_label, delivery, expected) => {
     const actual = failDelivery(delivery, { now: NOW, errorCode: 'network_error' });
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('releaseDelivery', () => {
+  test.each([
+    [
+      'an expired claim',
+      expiredClaim,
+      { outcome: 'released', delivery: { status: 'queued', attempts: 1 } },
+    ],
+    ['a live claim', liveClaim, { outcome: 'unchanged' }],
+    ['a queued delivery', queued, { outcome: 'unchanged' }],
+    ['a delivered delivery', delivered, { outcome: 'unchanged' }],
+    ['a failed delivery', failed, { outcome: 'unchanged' }],
+  ])('given %s, should return %j', (_label, delivery, expected) => {
+    const actual = releaseDelivery(delivery, { now: NOW });
 
     expect(actual).toEqual(expected);
   });

@@ -435,6 +435,25 @@ describe('POST /n8n/deliveries/claim for a request notification', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given a claim n8n never completes, should return the event to the queue when the lease ends', async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const seeded = await setup();
+    await insertEvent(seeded, { delivery: { status: 'queued', attempts: 0 } });
+    await send(seeded.t, CLAIM, NOTIFICATION_CLAIM);
+
+    vi.advanceTimersByTime(LEASE_MS + 1);
+    await seeded.t.finishInProgressScheduledFunctions();
+    const [released] = await readEvents(seeded.t);
+    const retry = await send(seeded.t, CLAIM, NOTIFICATION_CLAIM);
+    const actual = { delivery: released?.delivery, retry: retry.body };
+    const expected = {
+      delivery: { status: 'queued', attempts: 1 },
+      retry: { decision: 'proceed', eventKey: 'notify:x:approved' },
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given an unknown event key, should answer 404', async () => {
     const { t } = await setup();
 

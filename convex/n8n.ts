@@ -3,6 +3,7 @@
  * idempotency inside one transaction, so a retried call never creates a second record.
  */
 import { v, type Infer } from 'convex/values';
+import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import { N8N_RATE_LIMITS, tryRateLimit } from './lib/rateLimits.ts';
@@ -46,8 +47,9 @@ const findByKey = (ctx: MutationCtx, idempotencyKey: string) =>
 /**
  * Applies `claimDelivery` to a stored row and saves the lease when it proceeds. A reminder that
  * failed earlier today can be claimed again, so a re-run after an outage still reminds the
- * borrower; Convex gives up on a request notification for good once it failed. Reminder claims
- * schedule their own lease check (request notifications get it from automation.deliver).
+ * borrower; Convex gives up on a request notification for good once it failed. When the lease
+ * ends without a completion, a reminder is marked failed and a request notification goes back
+ * to the queue for Convex's next retry (automation.deliver fails it after its last attempt).
  */
 const claimRow = async (
   ctx: MutationCtx,
@@ -61,9 +63,11 @@ const claimRow = async (
   const result = claimDelivery(delivery, { now });
   if (result.decision === 'proceed') {
     await ctx.db.patch('automationEvents', row._id, { delivery: result.delivery });
-    if (isReminder) {
-      await scheduleLeaseExpiry(ctx, { eventId: row._id, at: result.delivery.leaseUntil });
-    }
+    await (isReminder
+      ? scheduleLeaseExpiry(ctx, { eventId: row._id, at: result.delivery.leaseUntil })
+      : ctx.scheduler.runAt(result.delivery.leaseUntil, internal.automation.releaseExpiredClaim, {
+          eventId: row._id,
+        }));
   }
   return { status: 'ok', decision: result.decision, eventKey: row.idempotencyKey };
 };

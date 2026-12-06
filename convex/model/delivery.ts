@@ -129,6 +129,21 @@ const fail = (attempts: number, now: number, errorCode: DeliveryErrorCode): Deli
   errorCode,
 });
 
+export type ReleaseResult =
+  Readonly<{ outcome: 'released'; delivery: Delivery }> | Readonly<{ outcome: 'unchanged' }>;
+
+/**
+ * Returns an expired claim to the queue, keeping its attempts: n8n never confirmed the send,
+ * and Convex's own retries decide whether it is tried again or recorded as failed.
+ */
+export const releaseDelivery = (
+  delivery: Delivery,
+  { now }: Readonly<{ now: number }>,
+): ReleaseResult =>
+  delivery.status === 'claimed' && delivery.leaseUntil <= now
+    ? { outcome: 'released', delivery: { status: 'queued', attempts: delivery.attempts } }
+    : { outcome: 'unchanged' };
+
 export type RetryDecision =
   Readonly<{ action: 'retry'; delayMs: number }> | Readonly<{ action: 'give_up' }>;
 
