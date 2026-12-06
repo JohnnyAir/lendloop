@@ -33,6 +33,7 @@ import type * as model_delivery from "../model/delivery.js";
 import type * as model_errors from "../model/errors.js";
 import type * as model_notifications from "../model/notifications.js";
 import type * as model_requests from "../model/requests.js";
+import type * as model_seed from "../model/seed.js";
 import type * as model_signing from "../model/signing.js";
 import type * as model_text from "../model/text.js";
 import type * as model_time from "../model/time.js";
@@ -41,6 +42,7 @@ import type * as model_validators from "../model/validators.js";
 import type * as model_webhooks from "../model/webhooks.js";
 import type * as n8n from "../n8n.js";
 import type * as requests from "../requests.js";
+import type * as seed from "../seed.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -73,6 +75,7 @@ declare const fullApi: ApiFromModules<{
   "model/errors": typeof model_errors;
   "model/notifications": typeof model_notifications;
   "model/requests": typeof model_requests;
+  "model/seed": typeof model_seed;
   "model/signing": typeof model_signing;
   "model/text": typeof model_text;
   "model/time": typeof model_time;
@@ -81,6 +84,7 @@ declare const fullApi: ApiFromModules<{
   "model/webhooks": typeof model_webhooks;
   n8n: typeof n8n;
   requests: typeof requests;
+  seed: typeof seed;
   tools: typeof tools;
   users: typeof users;
 }>;

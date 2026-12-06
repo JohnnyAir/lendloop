@@ -106,6 +106,30 @@ npx convex run admin:setRole '{"email":"you@example.com","role":"admin"}'
 
 The change applies on the next call: admin checks read the row every time.
 
+### Seed data
+
+`npm run seed` fills a development deployment with realistic neighbours, tools
+and requests generated with [Faker](https://fakerjs.dev). Opt the deployment in
+first; the seed mutation refuses on any deployment that has not:
+
+```bash
+npx convex env set LENDLOOP_SEED_ENABLED true
+npm run seed                          # 24 users, Faker seed 42
+npm run seed -- --users 60 --seed 7   # 5 to 100 users, any seed
+```
+
+- The same seed and day give the same data, and running it again on a seeded
+  deployment changes nothing.
+- Seeded users have `@example.test` emails (a reserved, non-routable domain)
+  and no Clerk account, so nobody can sign in as them.
+- Each user owns one to four tools. Every run includes an overdue loan, a
+  current loan, and returned, pending and declined requests.
+- Requests are inserted directly, so seeding itself sends no notifications.
+  Afterwards the app treats them like any other: the daily run sends reminders
+  for seeded overdue loans, and pending requests that are still pending on
+  their start date expire with a notification. Keep a seeded deployment's n8n
+  pointed at Mailpit.
+
 ### Alternative: Convex Cloud
 
 Skip `convex-backend` and `convex-dashboard`, delete the
@@ -131,6 +155,7 @@ reach a container on your machine.
 | `N8N_REQUEST_WEBHOOK_URL`           | Convex env            | no          | n8n notification webhook (`https` if not local) |
 | `N8N_WEBHOOK_SECRET`                | Convex env, n8n       | yes         | Convex → n8n HMAC secret                        |
 | `CONVEX_WEBHOOK_SECRET`             | Convex env, n8n       | yes         | n8n → Convex HMAC secret                        |
+| `LENDLOOP_SEED_ENABLED`             | Convex env (dev only) | no          | `true` allows `npm run seed`; never set in prod |
 
 Convex reads its variables only in `convex/env.ts`. A missing or invalid value
 fails closed with an error that names the variable and never shows its value.

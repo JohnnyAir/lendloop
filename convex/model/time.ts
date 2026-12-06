@@ -12,10 +12,11 @@ export const BOOKING_HORIZON_DAYS = 90;
 
 export type DateRange = Readonly<{ startDate: IsoDate; endDate: IsoDate }>;
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 const ISO_DATE_SHAPE = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
-const toUtcMs = (date: IsoDate): number => Date.parse(`${date}T00:00:00Z`);
+/** Midnight UTC at the start of the date. */
+export const toUtcMs = (date: IsoDate): number => Date.parse(`${date}T00:00:00Z`);
 
 const fromUtcMs = (ms: number): IsoDate => new Date(ms).toISOString().slice(0, 10) as IsoDate;
 
