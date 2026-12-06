@@ -54,6 +54,10 @@ const listedTools = (ctx: QueryCtx, { category }: Readonly<{ category?: Category
         )
         .order('desc');
 
+/** Free to borrow on the day the availability was worked out for. */
+const isAvailable = ({ availability }: Readonly<{ availability: Availability }>) =>
+  availability === 'available';
+
 const withAvailability = (
   ctx: QueryCtx,
   { tools, asOf }: Readonly<{ tools: readonly Doc<'tools'>[]; asOf: IsoDate }>,
@@ -80,7 +84,7 @@ export const listPublic = publicQuery({
     const asOf = requireIsoDate(args.asOf);
     const scanned = await listedTools(ctx).take(PUBLIC_SCAN_MAX + 1);
     const checked = await withAvailability(ctx, { tools: scanned.slice(0, PUBLIC_SCAN_MAX), asOf });
-    const available = checked.filter(({ availability }) => availability === 'available');
+    const available = checked.filter(isAvailable);
     return {
       tools: available
         .slice(0, PUBLIC_RESULTS_MAX)
@@ -111,10 +115,15 @@ const toToolSummary = ({
   availability,
 });
 
-/** Signed in: listed tools with availability, newest first, filterable by category. */
+/**
+ * Signed in: listed tools with availability, newest first, filterable by category. With
+ * `availableOnly`, a page keeps only tools available on `asOf`, so it can be shorter than asked
+ * for, or empty, while `isDone` is still false: availability comes from loans, not an index.
+ */
 export const list = userQuery({
   args: {
     category: v.optional(categoryValidator),
+    availableOnly: v.optional(v.boolean()),
     asOf: v.string(),
     paginationOpts: paginationOptsValidator,
   },
@@ -125,12 +134,13 @@ export const list = userQuery({
       isMine: v.boolean(),
     }),
   ),
-  handler: async (ctx, { category, paginationOpts, ...args }) => {
+  handler: async (ctx, { category, availableOnly = false, paginationOpts, ...args }) => {
     const asOf = requireIsoDate(args.asOf);
     const result = await listedTools(ctx, { category }).paginate(clampPage(paginationOpts));
     const checked = await withAvailability(ctx, { tools: result.page, asOf });
+    const shown = availableOnly ? checked.filter(isAvailable) : checked;
     const page = await Promise.all(
-      checked.map(async (entry) => {
+      shown.map(async (entry) => {
         const owner = await ctx.db.get('users', entry.tool.ownerId);
         // Users are never deleted, so a missing owner means corrupt data, not an anonymous one.
         if (owner === null) throw new Error('Tool owner not found');

@@ -69,9 +69,9 @@ describe('ToolGrid', () => {
 
     const actual = screen.getAllByRole('listitem').map((item) => item.textContent);
     const expected = [
-      'Cordless drillPower tools · GoodTwo batteries included.AvailableLent by AliceBorrow Cordless drill',
-      'TentCamping · GoodTwo batteries included.OverdueLent by BobTrusted LenderBorrow Tent',
-      'LadderPower tools · GoodTwo batteries included.On loanYour listing',
+      'Cordless drillPower tools · GoodTwo batteries included.Lender: AliceAvailableBorrow Cordless drill',
+      'TentCamping · GoodTwo batteries included.Lender: BobTrusted LenderOverdueBorrow Tent',
+      'LadderPower tools · GoodTwo batteries included.Your listingOn loan',
     ];
 
     expect(actual).toEqual(expected);
