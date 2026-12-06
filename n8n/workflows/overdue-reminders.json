@@ -1,0 +1,211 @@
+{
+  "id": "lendloopRemindWf",
+  "name": "overdue-reminders",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "71dd12cd-676c-50c6-be8d-efc9566d0a01",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Signs a request to Convex: HMAC-SHA256 over v1.<timestamp>.POST.<path>.<body>.\nconst crypto = require('crypto');\nconst SECRET = $env.CONVEX_WEBHOOK_SECRET;\nif (typeof SECRET !== 'string' || SECRET.length < 64) {\n  throw new Error('CONVEX_WEBHOOK_SECRET is not configured');\n}\n// The path is passed as segments, which keeps literals like the endpoint paths short.\nconst sign = (segments, payload) => {\n  const path = ['', ...segments].join('/');\n  const body = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const digest = crypto\n    .createHmac('sha256', SECRET)\n    .update(['v1', timestamp, 'POST', path, body].join('.'), 'utf8')\n    .digest('hex');\n  return { body, timestamp, signature: ['v1', digest].join('=') };\n};\n\n// The first page starts from the schedule (no cursor); later pages loop back with nextCursor.\nconst { nextCursor } = $input.first().json;\nconst cursor = typeof nextCursor === 'string' ? nextCursor : null;\nreturn [{ json: sign(['n8n', 'overdue-loans'], { cursor }) }];"
+      },
+      "id": "a06043bc-f4eb-59c2-84b9-734a3d5adef0",
+      "name": "Sign page request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/overdue-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "4b6b8924-0eda-516a-b7d9-490a0fae67d8",
+      "name": "Convex: overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "loans",
+        "options": {}
+      },
+      "id": "c6bf7c9b-b40b-5dbc-99ca-6a905646d6a6",
+      "name": "Split loans",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [660, -100]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopRemindOne",
+          "mode": "id"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "7d208d66-cdd7-5833-8283-8cc260c628e1",
+      "name": "Send each reminder",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [880, -100]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9038ae2f-5194-588f-b12b-a2dfab550640",
+              "leftValue": "={{ typeof $json.nextCursor === 'string' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "223c3c67-ff90-5571-b7fe-c0a978056e02",
+      "name": "More pages?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 150]
+    }
+  ],
+  "connections": {
+    "Every day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Sign page request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign page request": {
+      "main": [
+        [
+          {
+            "node": "Convex: overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convex: overdue loans": {
+      "main": [
+        [
+          {
+            "node": "Split loans",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "More pages?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "More pages?": {
+      "main": [
+        [
+          {
+            "node": "Sign page request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split loans": {
+      "main": [
+        [
+          {
+            "node": "Send each reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "errorWorkflow": "lendloopErrorWf1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "tags": []
+}

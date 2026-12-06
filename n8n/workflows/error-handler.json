@@ -1,0 +1,162 @@
+{
+  "id": "lendloopErrorWf1",
+  "name": "error-handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "0a1f2fe3-7693-5125-8326-5d3ee81fa7f4",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Maps a failed run to an allow-listed error code by the failed node's type. The error message\n// is never forwarded: it can contain email addresses or response bodies.\n// Keyed by the node type without its package prefix.\nconst NODE_TYPE_CODES = {\n  emailSend: 'SMTP_FAILED',\n  httpRequest: 'CONVEX_HTTP_FAILED',\n  code: 'CODE_FAILED',\n  webhook: 'TRIGGER_FAILED',\n  scheduleTrigger: 'TRIGGER_FAILED',\n  executeWorkflowTrigger: 'TRIGGER_FAILED',\n};\n// The same characters convex/model/text.ts rejects, so a cleaned name is always accepted.\nconst CONTROL_CHARACTERS =\n  /[\\p{Cc}\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\u200e\\u200f\\u061c\\u200b\\u2060\\ufeff\\u{e0000}-\\u{e007f}]/gu;\nconst clean = (value, fallback) => {\n  const text = typeof value === 'string' ? value.replace(CONTROL_CHARACTERS, ' ').trim() : '';\n  return text === '' ? fallback : text.slice(0, 128);\n};\n\nconst { execution = {}, trigger = {}, workflow = {} } = $input.first().json;\nconst failedNode = execution.error?.node ?? trigger.error?.node ?? {};\nconst rawId = String(execution.id ?? '');\n// A trigger that failed before an execution existed has no id; give it a unique one.\nconst executionId = /^[A-Za-z0-9_-]{1,64}$/.test(rawId) ? rawId : `trigger-${Date.now()}`;\n\nreturn [\n  {\n    json: {\n      executionId,\n      workflowName: clean(workflow.name, 'unknown'),\n      failedNode: clean(failedNode.name ?? execution.lastNodeExecuted, 'unknown'),\n      errorCode: NODE_TYPE_CODES[String(failedNode.type ?? '').split('.').pop()] ?? 'UNKNOWN',\n    },\n  },\n];"
+      },
+      "id": "059db043-b106-5c6a-83d3-cd333c5e7b86",
+      "name": "Classify failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <no-reply@lendloop.local>",
+        "toEmail": "={{ $env.LENDLOOP_OPERATOR_EMAIL }}",
+        "subject": "=LendLoop workflow failed: {{ $json.workflowName }}",
+        "emailFormat": "text",
+        "text": "=A LendLoop automation run failed.\n\nWorkflow: {{ $json.workflowName }}\nFailed node: {{ $json.failedNode }}\nExecution: {{ $json.executionId }}\nError code: {{ $json.errorCode }}\n\nOpen the execution in n8n for details.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5f6f67c9-0f59-55f2-a211-bd173d9a09ed",
+      "name": "Send operator alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [440, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "smtp": {
+          "id": "lendloopSmtp0001",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Signs a request to Convex: HMAC-SHA256 over v1.<timestamp>.POST.<path>.<body>.\nconst crypto = require('crypto');\nconst SECRET = $env.CONVEX_WEBHOOK_SECRET;\nif (typeof SECRET !== 'string' || SECRET.length < 64) {\n  throw new Error('CONVEX_WEBHOOK_SECRET is not configured');\n}\n// The path is passed as segments, which keeps literals like the endpoint paths short.\nconst sign = (segments, payload) => {\n  const path = ['', ...segments].join('/');\n  const body = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const digest = crypto\n    .createHmac('sha256', SECRET)\n    .update(['v1', timestamp, 'POST', path, body].join('.'), 'utf8')\n    .digest('hex');\n  return { body, timestamp, signature: ['v1', digest].join('=') };\n};\n\n// Read from Classify failure: this node runs after the operator alert, whether it was sent or not.\nconst { executionId, workflowName, failedNode, errorCode } = $('Classify failure').first().json;\nreturn [\n  {\n    json: sign(['n8n', 'workflow-failures'], { executionId, workflowName, failedNode, errorCode }),\n  },\n];"
+      },
+      "id": "d657e7bf-0e35-516b-b3ed-fc6dc158eb05",
+      "name": "Sign failure report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/workflow-failures",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "28d80aab-b9be-5eb2-9aa1-f4fadff78657",
+      "name": "Convex: record failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Classify failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify failure": {
+      "main": [
+        [
+          {
+            "node": "Send operator alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send operator alert": {
+      "main": [
+        [
+          {
+            "node": "Sign failure report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign failure report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign failure report": {
+      "main": [
+        [
+          {
+            "node": "Convex: record failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "tags": []
+}

@@ -32,6 +32,8 @@ jobs:
         env:
           INSTANCE_SECRET: ci-placeholder
           N8N_ENCRYPTION_KEY_FILE: /dev/null
+          N8N_WEBHOOK_SECRET: ci-placeholder
+          CONVEX_WEBHOOK_SECRET: ci-placeholder
         run: docker compose config --quiet
 
   gitleaks:

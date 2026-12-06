@@ -222,6 +222,100 @@ signed JSON body, at `https://<deployment>.convex.site` (locally
   accepted, because they can carry email addresses or response bodies. A
   repeated `executionId` with a different body gets `409`.
 
+### n8n workflows
+
+Four workflows are exported in [`n8n/workflows/`](n8n/workflows/):
+
+| Workflow                | Trigger                       | What it does                                                                                                               |
+| ----------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `request-notification`  | Webhook from Convex           | Verifies the signature (`401` and a normal end if it fails), claims the event, emails the recipient, completes it, answers |
+| `overdue-reminders`     | Daily at 08:00, Europe/London | Pages through overdue loans and starts one `overdue-reminder-send` run per loan, without waiting for it                    |
+| `overdue-reminder-send` | Called once per overdue loan  | Claims today's reminder for the loan, emails the borrower and completes it                                                 |
+| `error-handler`         | Error Trigger                 | Emails the operator the workflow, failed node, execution id and error code only, then records the failure in Convex        |
+
+Each reminder runs as its own execution, so a retry repeats only that loan's
+claim or email, and one loan that keeps failing (a rejected address, say) is
+reported without resending to, or blocking, the other borrowers. A reminder
+whose run stops after its claim is marked `failed` (`lease_expired`) in Convex
+when the 15-minute lease ends; re-running `overdue-reminders` the same day
+claims it again. The error workflow sends the alert first and
+records the failure in Convex whether or not the alert went out, so an SMTP
+outage still shows in Convex and a Convex outage still reaches the operator.
+
+The 15-minute lease, not the 30-second webhook timeout, is what stops
+duplicate sends: a slow n8n run (retries included) can outlast the timeout, and
+Convex's retry then gets `busy` until the run completes or its lease expires.
+
+**Set up n8n locally** (once, after `npm run dev:stack`):
+
+1. Generate the two HMAC secrets, put them in `.env.local` as
+   `N8N_WEBHOOK_SECRET` and `CONVEX_WEBHOOK_SECRET`, restart the stack, and set
+   the same values in Convex:
+
+   ```bash
+   openssl rand -hex 32   # N8N_WEBHOOK_SECRET
+   openssl rand -hex 32   # CONVEX_WEBHOOK_SECRET
+   npm run dev:stack
+   npx convex env set N8N_WEBHOOK_SECRET <value>
+   npx convex env set CONVEX_WEBHOOK_SECRET <value>
+   npx convex env set N8N_REQUEST_WEBHOOK_URL http://n8n:5678/webhook/request-notification
+   ```
+
+2. In n8n (<http://127.0.0.1:5678>), create an **SMTP** credential named
+   `LendLoop SMTP`: host `mailpit`, port `1025`, no user, password or SSL.
+3. Import the workflows. They keep their ids, so the business workflows stay
+   linked to `error-handler` (id `lendloopErrorWf1`) and `overdue-reminders`
+   stays linked to `overdue-reminder-send` (id `lendloopRemindOne`):
+
+   ```bash
+   docker compose --env-file .env.local cp n8n/workflows n8n:/tmp/workflows
+   docker compose --env-file .env.local exec n8n n8n import:workflow --separate --input=/tmp/workflows
+   ```
+
+4. Open each email node and pick the `LendLoop SMTP` credential (imports refer
+   to it by id, which differs per instance). If you imported under other ids,
+   set **Settings → Error workflow** to `error-handler` in the three business
+   workflows, point **Send each reminder** at `overdue-reminder-send`, and set that
+   workflow's allowed caller to the `overdue-reminders` id.
+5. Publish (activate) all four workflows. n8n 2.x runs an error workflow or a
+   sub-workflow only when it is published, so an unpublished `error-handler`
+   means failed runs are not reported:
+
+   ```bash
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopNotifyWf
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopRemindWf
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopRemindOne
+   docker compose --env-file .env.local exec n8n n8n publish:workflow --id=lendloopErrorWf1
+   ```
+
+To export after editing, run
+`n8n export:workflow --all --separate --output=/tmp/workflows` in the
+container, copy the files back, and check the diff: `npm run guard:n8n`
+rejects secrets, inline credentials, `pinData`, missing retries and swallowed
+errors.
+
+**How n8n gets the HMAC secrets.** Code nodes cannot read n8n credentials,
+external secrets need an n8n Enterprise licence, and Variables are readable by
+every workflow editor anyway. So the two HMAC secrets are passed to n8n as
+environment variables and read with `$env` (`N8N_BLOCK_ENV_ACCESS_IN_NODE=false`).
+They are the only secrets in n8n's environment: the encryption key is mounted
+as a file and the SMTP password lives in an n8n credential. The residual risk
+is that anyone who can edit workflows can read those two secrets, so keep n8n
+editor access to operators.
+
+**Rejected webhook calls.** A forged, stale or unreadable call to the
+notification webhook gets a `401` and ends normally, so it never reaches the
+error workflow; n8n logs only the reason code (`webhook_rejected`, through
+`CODE_ENABLE_STDOUT=true`). n8n refuses
+bodies over 1 MiB (`N8N_PAYLOAD_SIZE_MAX`). In production, put a rate limit in
+front of `/webhook/request-notification` at the reverse proxy.
+
+**Data minimisation in n8n.** Emails are plain text, so user-entered names
+cannot become markup (a mail client may still turn a URL-like name into a link). The error workflow never forwards error
+messages. n8n keeps no execution data for successful runs; failed runs, which
+can include a recipient's email, are kept for 7 days for debugging
+(`EXECUTIONS_DATA_MAX_AGE=168`).
+
 ## Working in this repository
 
 - [Implementation plan](docs/implementation-plan.md) — architecture, data

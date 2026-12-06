@@ -77,7 +77,20 @@ services:
       GENERIC_TIMEZONE: Europe/London
       TZ: Europe/London
       NODE_FUNCTION_ALLOW_BUILTIN: crypto
-      N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true'
+      # Code nodes cannot read n8n credentials, so the two HMAC secrets reach the signing Code
+      # nodes through $env. They are the only secrets in this environment: the encryption key
+      # is a file and the SMTP login is an n8n credential. Anyone who can edit workflows can
+      # read them (see README: n8n).
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: 'false'
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:?set N8N_WEBHOOK_SECRET in .env.local}
+      CONVEX_WEBHOOK_SECRET: ${CONVEX_WEBHOOK_SECRET:?set CONVEX_WEBHOOK_SECRET in .env.local}
+      # Convex HTTP actions, reached over the compose network.
+      CONVEX_SITE_URL: http://convex-backend:3211
+      LENDLOOP_OPERATOR_EMAIL: ${LENDLOOP_OPERATOR_EMAIL:-operator@lendloop.local}
+      # Code nodes' console.log goes to the container log (the webhook logs rejection reasons only).
+      CODE_ENABLE_STDOUT: 'true'
+      # Signed notification payloads are well under 1 KB; refuse anything over 1 MiB.
+      N8N_PAYLOAD_SIZE_MAX: '1'
       N8N_DIAGNOSTICS_ENABLED: 'false'
       N8N_VERSION_NOTIFICATIONS_ENABLED: 'false'
       N8N_TEMPLATES_ENABLED: 'false'

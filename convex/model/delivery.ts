@@ -32,8 +32,11 @@ export type Delivery =
       errorCode: DeliveryErrorCode;
     }>;
 
+export type ClaimedDelivery = Extract<Delivery, { status: 'claimed' }>;
+
 export type ClaimResult =
-  Readonly<{ decision: 'proceed'; delivery: Delivery }> | Readonly<{ decision: 'busy' | 'skip' }>;
+  | Readonly<{ decision: 'proceed'; delivery: ClaimedDelivery }>
+  | Readonly<{ decision: 'busy' | 'skip' }>;
 
 /**
  * Claims a delivery for one send. `proceed` takes a lease; `busy` means another run holds a
@@ -56,7 +59,7 @@ export const claimDelivery = (
   }
 };
 
-const claim = (attempts: number, now: number): Delivery => ({
+const claim = (attempts: number, now: number): ClaimedDelivery => ({
   status: 'claimed',
   attempts: attempts + 1,
   leaseUntil: now + LEASE_MS,

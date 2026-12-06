@@ -8,6 +8,7 @@ import { v, type Infer } from 'convex/values';
 import { internal } from './_generated/api';
 import { internalAction, internalMutation, internalQuery } from './_generated/server';
 import { readSecret, readWebhookUrl } from './env.ts';
+import { scheduleLeaseExpiry } from './lib/requests.ts';
 import { literals } from './schema.ts';
 import {
   classifyResponse,
@@ -26,7 +27,11 @@ import {
 import { CANCEL_REASONS, DECLINE_REASONS, selectRecipient } from './model/requests.ts';
 import { SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from './model/signing.ts';
 
-/** How long one webhook call may take, including n8n sending the email before it replies. */
+/**
+ * How long one webhook call may take, including n8n sending the email before it replies. A run
+ * with retries can take longer; the delivery lease (LEASE_MS), not this timeout, keeps a retry
+ * from sending twice.
+ */
 const WEBHOOK_TIMEOUT_MS = 30_000;
 
 /** Mirrors `NotificationPayload` in model/notifications.ts. */
@@ -101,10 +106,7 @@ export const recordFailure = internalMutation({
         return null;
       case 'lease_live':
         // If n8n never completes, the lease running out means the send did not finish.
-        await ctx.scheduler.runAt(result.leaseUntil, internal.automation.recordFailure, {
-          eventId,
-          errorCode: 'lease_expired',
-        });
+        await scheduleLeaseExpiry(ctx, { eventId, at: result.leaseUntil });
         return null;
       case 'unchanged':
         return null;
@@ -202,10 +204,7 @@ export const deliver = internalAction({
     switch (outcome.kind) {
       case 'sent':
         // n8n completes before it answers; this only catches an answer without a completion.
-        await ctx.scheduler.runAfter(LEASE_MS, internal.automation.recordFailure, {
-          eventId,
-          errorCode: 'lease_expired',
-        });
+        await scheduleLeaseExpiry(ctx, { eventId, at: Date.now() + LEASE_MS });
         return null;
       case 'permanent':
         await fail(outcome.errorCode);

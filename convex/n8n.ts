@@ -6,9 +6,9 @@ import { v, type Infer } from 'convex/values';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import { N8N_RATE_LIMITS, tryRateLimit } from './lib/rateLimits.ts';
-import { toStoredRange } from './lib/requests.ts';
+import { scheduleLeaseExpiry, toStoredRange } from './lib/requests.ts';
 import { literals } from './schema.ts';
-import { claimDelivery, completeDelivery } from './model/delivery.ts';
+import { claimDelivery, completeDelivery, type Delivery } from './model/delivery.ts';
 import { isOverdue, reminderKey } from './model/requests.ts';
 import { daysBetween, parseIsoDate, toLocalDate } from './model/time.ts';
 import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
@@ -43,14 +43,27 @@ const findByKey = (ctx: MutationCtx, idempotencyKey: string) =>
     .withIndex('by_key', (q) => q.eq('idempotencyKey', idempotencyKey))
     .unique();
 
-/** Applies `claimDelivery` to a stored row and saves the lease when it proceeds. */
+/**
+ * Applies `claimDelivery` to a stored row and saves the lease when it proceeds. A reminder that
+ * failed earlier today can be claimed again, so a re-run after an outage still reminds the
+ * borrower; Convex gives up on a request notification for good once it failed. Reminder claims
+ * schedule their own lease check (request notifications get it from automation.deliver).
+ */
 const claimRow = async (
   ctx: MutationCtx,
   { row, now }: Readonly<{ row: Doc<'automationEvents'>; now: number }>,
 ): Promise<ClaimResult> => {
-  const result = claimDelivery(row.delivery, { now });
+  const isReminder = row.notice.kind === 'overdue_reminder';
+  const delivery: Delivery =
+    isReminder && row.delivery.status === 'failed'
+      ? { status: 'queued', attempts: row.delivery.attempts }
+      : row.delivery;
+  const result = claimDelivery(delivery, { now });
   if (result.decision === 'proceed') {
     await ctx.db.patch('automationEvents', row._id, { delivery: result.delivery });
+    if (isReminder) {
+      await scheduleLeaseExpiry(ctx, { eventId: row._id, at: result.delivery.leaseUntil });
+    }
   }
   return { status: 'ok', decision: result.decision, eventKey: row.idempotencyKey };
 };
@@ -82,12 +95,13 @@ export const claim = internalMutation({
     // The first claim of the day creates the reminder's row, already claimed by this run.
     const first = claimDelivery({ status: 'queued', attempts: 0 }, { now });
     if (first.decision !== 'proceed') throw new Error('A new delivery is always claimable');
-    await ctx.db.insert('automationEvents', {
+    const eventId = await ctx.db.insert('automationEvents', {
       requestId: request._id,
       idempotencyKey: eventKey,
       notice: { kind: 'overdue_reminder', date: asOf },
       delivery: first.delivery,
     });
+    await scheduleLeaseExpiry(ctx, { eventId, at: first.delivery.leaseUntil });
     return { status: 'ok', decision: 'proceed', eventKey };
   },
 });

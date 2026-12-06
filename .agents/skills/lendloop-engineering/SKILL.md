@@ -61,7 +61,7 @@ convex/
   automation.ts      outbox delivery: signs and POSTs request notifications to n8n, retries
   http.ts            signed HTTP endpoints for n8n (routes only; checks in lib/webhooks.ts)
   n8n.ts             internal claim, complete, overdue list and failure log behind http.ts
-n8n/workflows/       exported workflow JSON (no secrets, no pinData) (planned)
+n8n/workflows/       exported workflow JSON (no secrets, no pinData); n8n/workflows.test.ts runs their Code nodes
 scripts/quality/     the quality:agent gate runner and guards
 docker-compose.yml   local stack: self-hosted Convex, dashboard, n8n, Mailpit
 ```
