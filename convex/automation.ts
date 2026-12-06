@@ -16,6 +16,7 @@ import {
   failDelivery,
   LEASE_MS,
   nextRetryDelay,
+  releaseDelivery,
   type DeliveryErrorCode,
   type SendOutcome,
 } from './model/delivery.ts';
@@ -86,6 +87,25 @@ export const loadNotification = internalQuery({
         endDate: request.endDate,
       }),
     };
+  },
+});
+
+/**
+ * Returns a request notification to the queue when n8n's claim expires without a completion,
+ * so it never looks in progress. A pending retry claims it again; otherwise the lease-expiry
+ * check scheduled by deliver records it as failed. A late completion still marks it delivered.
+ */
+export const releaseExpiredClaim = internalMutation({
+  args: { eventId: v.id('automationEvents') },
+  returns: v.null(),
+  handler: async (ctx, { eventId }) => {
+    const row = await ctx.db.get('automationEvents', eventId);
+    if (row?.notice.kind !== 'request_notification') return null;
+    const result = releaseDelivery(row.delivery, { now: Date.now() });
+    if (result.outcome === 'released') {
+      await ctx.db.patch('automationEvents', eventId, { delivery: result.delivery });
+    }
+    return null;
   },
 });
 

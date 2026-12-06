@@ -38,6 +38,9 @@ export type ClaimResult =
   | Readonly<{ decision: 'proceed'; delivery: ClaimedDelivery }>
   | Readonly<{ decision: 'busy' | 'skip' }>;
 
+/** True while n8n's lease on a claimed delivery has not run out. */
+const isLeaseLive = (delivery: ClaimedDelivery, now: number): boolean => delivery.leaseUntil > now;
+
 /**
  * Claims a delivery for one send. `proceed` takes a lease; `busy` means another run holds a
  * live lease; `skip` means it was delivered, or Convex gave up on it.
@@ -50,7 +53,7 @@ export const claimDelivery = (
     case 'queued':
       return { decision: 'proceed', delivery: claim(delivery.attempts, now) };
     case 'claimed':
-      return delivery.leaseUntil > now
+      return isLeaseLive(delivery, now)
         ? { decision: 'busy' }
         : { decision: 'proceed', delivery: claim(delivery.attempts, now) };
     case 'delivered':
@@ -72,8 +75,9 @@ export type CompleteResult =
   | Readonly<{ outcome: 'not_claimed' }>;
 
 /**
- * Records that a send happened. A failed delivery that n8n had claimed still moves to
- * delivered, because the send really happened; one no run ever claimed cannot be completed.
+ * Records that a send happened. A failed or released delivery that n8n had claimed (attempts
+ * above 0) still moves to delivered, because the send really happened; one no run ever claimed
+ * cannot be completed.
  */
 export const completeDelivery = (
   delivery: Delivery,
@@ -83,11 +87,10 @@ export const completeDelivery = (
     case 'claimed':
       return deliver(delivery.attempts, now);
     case 'failed':
+    case 'queued':
       return delivery.attempts > 0 ? deliver(delivery.attempts, now) : { outcome: 'not_claimed' };
     case 'delivered':
       return { outcome: 'already_delivered', delivery };
-    case 'queued':
-      return { outcome: 'not_claimed' };
   }
 };
 
@@ -113,7 +116,7 @@ export const failDelivery = (
     case 'queued':
       return { outcome: 'failed', delivery: fail(delivery.attempts, now, errorCode) };
     case 'claimed':
-      return delivery.leaseUntil > now
+      return isLeaseLive(delivery, now)
         ? { outcome: 'lease_live', leaseUntil: delivery.leaseUntil }
         : { outcome: 'failed', delivery: fail(delivery.attempts, now, errorCode) };
     case 'delivered':
@@ -128,6 +131,21 @@ const fail = (attempts: number, now: number, errorCode: DeliveryErrorCode): Deli
   failedAt: now,
   errorCode,
 });
+
+export type ReleaseResult =
+  Readonly<{ outcome: 'released'; delivery: Delivery }> | Readonly<{ outcome: 'unchanged' }>;
+
+/**
+ * Returns an expired claim to the queue, keeping its attempts: n8n never confirmed the send,
+ * and Convex's own retries decide whether it is tried again or recorded as failed.
+ */
+export const releaseDelivery = (
+  delivery: Delivery,
+  { now }: Readonly<{ now: number }>,
+): ReleaseResult =>
+  delivery.status === 'claimed' && !isLeaseLive(delivery, now)
+    ? { outcome: 'released', delivery: { status: 'queued', attempts: delivery.attempts } }
+    : { outcome: 'unchanged' };
 
 export type RetryDecision =
   Readonly<{ action: 'retry'; delayMs: number }> | Readonly<{ action: 'give_up' }>;

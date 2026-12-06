@@ -6,7 +6,7 @@ import { v, type Infer } from 'convex/values';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import { N8N_RATE_LIMITS, tryRateLimit } from './lib/rateLimits.ts';
-import { scheduleLeaseExpiry, toStoredRange } from './lib/requests.ts';
+import { scheduleClaimRelease, scheduleLeaseExpiry, toStoredRange } from './lib/requests.ts';
 import { literals } from './schema.ts';
 import { claimDelivery, completeDelivery, type Delivery } from './model/delivery.ts';
 import { isOverdue, reminderKey } from './model/requests.ts';
@@ -46,8 +46,9 @@ const findByKey = (ctx: MutationCtx, idempotencyKey: string) =>
 /**
  * Applies `claimDelivery` to a stored row and saves the lease when it proceeds. A reminder that
  * failed earlier today can be claimed again, so a re-run after an outage still reminds the
- * borrower; Convex gives up on a request notification for good once it failed. Reminder claims
- * schedule their own lease check (request notifications get it from automation.deliver).
+ * borrower; Convex gives up on a request notification for good once it failed. When the lease
+ * ends without a completion, a reminder is marked failed and a request notification goes back
+ * to the queue: a pending retry claims it again, otherwise the lease-expiry check fails it.
  */
 const claimRow = async (
   ctx: MutationCtx,
@@ -61,8 +62,11 @@ const claimRow = async (
   const result = claimDelivery(delivery, { now });
   if (result.decision === 'proceed') {
     await ctx.db.patch('automationEvents', row._id, { delivery: result.delivery });
+    const lease = { eventId: row._id, at: result.delivery.leaseUntil };
     if (isReminder) {
-      await scheduleLeaseExpiry(ctx, { eventId: row._id, at: result.delivery.leaseUntil });
+      await scheduleLeaseExpiry(ctx, lease);
+    } else {
+      await scheduleClaimRelease(ctx, lease);
     }
   }
   return { status: 'ok', decision: result.decision, eventKey: row.idempotencyKey };

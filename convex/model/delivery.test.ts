@@ -5,6 +5,7 @@ import {
   completeDelivery,
   failDelivery,
   nextRetryDelay,
+  releaseDelivery,
   type Delivery,
 } from './delivery.ts';
 
@@ -67,6 +68,11 @@ describe('completeDelivery', () => {
       { outcome: 'delivered', delivery: { status: 'delivered', attempts: 5, deliveredAt: NOW } },
     ],
     ['a delivered delivery', delivered, { outcome: 'already_delivered', delivery: delivered }],
+    [
+      'a claim released when its lease ended',
+      { status: 'queued', attempts: 1 } as const,
+      { outcome: 'delivered', delivery: { status: 'delivered', attempts: 1, deliveredAt: NOW } },
+    ],
     ['an unclaimed delivery', queued, { outcome: 'not_claimed' }],
     [
       'a failed delivery no run claimed',
@@ -98,11 +104,37 @@ describe('failDelivery', () => {
         delivery: { status: 'failed', attempts: 1, failedAt: NOW, errorCode: 'network_error' },
       },
     ],
+    [
+      'a claim released when its lease ended',
+      { status: 'queued', attempts: 1 } as const,
+      {
+        outcome: 'failed',
+        delivery: { status: 'failed', attempts: 1, failedAt: NOW, errorCode: 'network_error' },
+      },
+    ],
     ['a live claim', liveClaim, { outcome: 'lease_live', leaseUntil: NOW + 1 }],
     ['a delivered delivery', delivered, { outcome: 'unchanged' }],
     ['a failed delivery', failed, { outcome: 'unchanged' }],
   ])('given %s, should return %j', (_label, delivery, expected) => {
     const actual = failDelivery(delivery, { now: NOW, errorCode: 'network_error' });
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('releaseDelivery', () => {
+  test.each([
+    [
+      'an expired claim',
+      expiredClaim,
+      { outcome: 'released', delivery: { status: 'queued', attempts: 1 } },
+    ],
+    ['a live claim', liveClaim, { outcome: 'unchanged' }],
+    ['a queued delivery', queued, { outcome: 'unchanged' }],
+    ['a delivered delivery', delivered, { outcome: 'unchanged' }],
+    ['a failed delivery', failed, { outcome: 'unchanged' }],
+  ])('given %s, should return %j', (_label, delivery, expected) => {
+    const actual = releaseDelivery(delivery, { now: NOW });
 
     expect(actual).toEqual(expected);
   });

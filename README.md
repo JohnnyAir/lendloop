@@ -164,11 +164,14 @@ notes or details of the other party) to `N8N_REQUEST_WEBHOOK_URL`.
   attempts in all, then recorded as `failed`. Any other status, such as `401` on
   a bad signature, is recorded as `failed` at once. Redirects are not followed.
 - A missing or invalid webhook URL or secret fails closed as `config_missing`.
-- A row n8n holds a live claim on is never marked failed. If n8n has not
-  completed a row 15 minutes (one lease) after answering `200`, or after its
-  claim, the row becomes `lease_expired`, even when the last attempt failed
-  for another reason: the final state is that n8n never confirmed the send. A
-  later completion of a row n8n had claimed still moves it to `delivered`.
+- A row n8n holds a live claim on is never marked failed. When a claim's
+  15-minute lease ends without a completion, the row goes back to `queued` for
+  Convex's next retry. If n8n has not completed a row one lease after
+  answering `200`, or when its claim's lease ends after the last attempt gave
+  up, it becomes `lease_expired`, even when the last attempt failed for another
+  reason: the final state is that n8n
+  never confirmed the send. A later completion of a row n8n had claimed still
+  moves it to `delivered`.
 - Error codes are stored; response bodies and personal data never are.
 
 Both directions sign with HMAC-SHA256 over
