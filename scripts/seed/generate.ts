@@ -137,12 +137,17 @@ const toRequests =
     const [loanBorrower, returnedBorrower, pendingBorrower, declinedBorrower] = others;
     const roll = faker.number.float();
     const always = toolIndex === 0;
-    const loan =
-      always || roll < 0.08
-        ? { ...toDateRange(today, -9, -3), status: 'approved' as const }
-        : toolIndex === 1 || roll < 0.3
-          ? { ...toDateRange(today, -2, 4), status: 'approved' as const }
-          : undefined;
+    const overdue = { ...toDateRange(today, -9, -3), status: 'approved' as const };
+    const current = { ...toDateRange(today, -2, 4), status: 'approved' as const };
+    const loan = always
+      ? overdue
+      : toolIndex === 1
+        ? current
+        : roll < 0.08
+          ? overdue
+          : roll < 0.3
+            ? current
+            : undefined;
     const candidates = [
       loan === undefined || loanBorrower === undefined
         ? undefined

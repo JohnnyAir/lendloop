@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { checkSeedPlan, SEED_EMAIL_DOMAIN } from '../../convex/model/seed.ts';
+import {
+  checkSeedPlan,
+  SEED_EMAIL_DOMAIN,
+  type SeedRequestStatus,
+} from '../../convex/model/seed.ts';
 import type { IsoDate } from '../../convex/model/time.ts';
 import { generateSeedPlan } from './generate.ts';
 
@@ -40,7 +44,8 @@ describe('generateSeedPlan', () => {
     (seed) => {
       const { requests } = generateSeedPlan({ ...OPTIONS, seed, users: 5 });
       const { today } = OPTIONS;
-      const has = (status: string) => requests.some((request) => request.status === status);
+      const has = (status: SeedRequestStatus) =>
+        requests.some((request) => request.status === status);
 
       const actual = {
         overdue: requests.some(({ status, endDate }) => status === 'approved' && endDate < today),
@@ -63,6 +68,27 @@ describe('generateSeedPlan', () => {
       expect(actual).toEqual(expected);
     },
   );
+
+  test('given 200 seeds, should always give the second tool a current loan', () => {
+    const { today } = OPTIONS;
+
+    const actual = Array.from({ length: 200 }, (_, seed) =>
+      generateSeedPlan({ ...OPTIONS, seed, users: 5 }).requests.some(
+        ({ toolIndex, status, startDate, endDate }) =>
+          toolIndex === 1 && status === 'approved' && startDate <= today && today <= endDate,
+      ),
+    ).every(Boolean);
+    const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given 100 users, should fit the plan in one 128 KiB command-line argument', () => {
+    const actual = JSON.stringify(generateSeedPlan({ ...OPTIONS, users: 100 })).length < 120_000;
+    const expected = true;
+
+    expect(actual).toEqual(expected);
+  });
 
   test('given pending requests, should date them after today so they do not expire at once', () => {
     const pending = generateSeedPlan(OPTIONS).requests.filter(({ status }) => status === 'pending');
