@@ -1,0 +1,3 @@
+# Convex codegen output: committed (it needs a deployment to regenerate) but collapsed in
+# GitHub diffs and left out of language stats.
+convex/_generated/** linguist-generated=true
