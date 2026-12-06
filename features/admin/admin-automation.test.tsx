@@ -36,10 +36,11 @@ describe('AdminAutomation', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given the tab opens, should say an unconfirmed reminder is not resent', () => {
+  test('given the tab opens, should say when an unconfirmed reminder is claimed again', () => {
     render(<AdminAutomation />);
 
-    const actual = screen.queryByText(/a reminder is not resent that day/u) !== null;
+    const actual =
+      screen.queryByText(/claimed again if the overdue workflow runs again that day/u) !== null;
     const expected = true;
 
     expect(actual).toEqual(expected);

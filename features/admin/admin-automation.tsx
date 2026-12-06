@@ -70,8 +70,9 @@ export const AdminAutomation = () => {
         <h2 className="text-lg font-semibold">Awaiting confirmation</h2>
         <p className="text-sm text-muted-foreground">
           Claimed by n8n but not confirmed yet. If the claim expires unconfirmed, a notification
-          moves to Failed deliveries; a reminder is not resent that day and stays here as not
-          confirmed.
+          moves to Failed deliveries. A reminder stays here as not confirmed: it is claimed again if
+          the overdue workflow runs again that day, and otherwise the next day&apos;s run sends a
+          new one.
         </p>
         <Deliveries status="claimed" now={now} />
       </section>

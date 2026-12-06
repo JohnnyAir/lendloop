@@ -16,9 +16,10 @@ import {
 } from '@/components/ui/dialog';
 import { ActivityEntry } from './activity-entry';
 
-/** A request's notifications and reminders, newest first. Pure display. */
+/** The shape `requests.activity` returns. */
 type ActivityPage = Readonly<{ entries: readonly Activity[]; truncated: boolean }>;
 
+/** A request's notifications and reminders, newest first. Pure display. */
 export const ActivityTimeline = ({
   activity,
   now,

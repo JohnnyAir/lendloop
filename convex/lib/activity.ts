@@ -1,4 +1,4 @@
-import { v } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { literals, requestEventValidator } from '../schema.ts';
@@ -53,7 +53,7 @@ export const activityPageValidator = v.object({
 export const listActivity = async (
   ctx: QueryCtx,
   requestId: Id<'borrowRequests'>,
-): Promise<{ entries: Activity<Id<'automationEvents'>>[]; truncated: boolean }> => {
+): Promise<Infer<typeof activityPageValidator>> => {
   const rows = await byRequest(ctx, requestId).take(ACTIVITY_LIMIT + 1);
   return {
     entries: rows.slice(0, ACTIVITY_LIMIT).map(toActivity),

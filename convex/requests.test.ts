@@ -992,6 +992,29 @@ describe('requests.activity', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given exactly ACTIVITY_LIMIT rows, should return them all and not claim any are left out', async () => {
+    const { t, bob, requestId } = await withActivity();
+    await t.run(async (ctx) => {
+      await Promise.all(
+        // withActivity already wrote 3 rows.
+        Array.from({ length: ACTIVITY_LIMIT - 3 }, (_, index) =>
+          ctx.db.insert('automationEvents', {
+            requestId,
+            idempotencyKey: `reminder:${requestId}:${day(10 + index)}`,
+            notice: { kind: 'overdue_reminder', date: day(10 + index) },
+            delivery: { status: 'delivered', attempts: 1, deliveredAt: index },
+          }),
+        ),
+      );
+    });
+
+    const activity = await bob.as.query(api.requests.activity, { requestId });
+    const actual = { count: activity.entries.length, truncated: activity.truncated };
+    const expected = { count: ACTIVITY_LIMIT, truncated: false };
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given more rows than the limit, should return the newest ACTIVITY_LIMIT and say older ones exist', async () => {
     const { t, bob, requestId } = await withActivity();
     await t.run(async (ctx) => {
