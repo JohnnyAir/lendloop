@@ -167,8 +167,9 @@ notes or details of the other party) to `N8N_REQUEST_WEBHOOK_URL`.
 - A row n8n holds a live claim on is never marked failed. When a claim's
   15-minute lease ends without a completion, the row goes back to `queued` for
   Convex's next retry. If n8n has not completed a row one lease after
-  answering `200`, or after the last attempt, it becomes `lease_expired`, even
-  when the last attempt failed for another reason: the final state is that n8n
+  answering `200`, or when its claim's lease ends after the last attempt gave
+  up, it becomes `lease_expired`, even when the last attempt failed for another
+  reason: the final state is that n8n
   never confirmed the send. A later completion of a row n8n had claimed still
   moves it to `delivered`.
 - Error codes are stored; response bodies and personal data never are.

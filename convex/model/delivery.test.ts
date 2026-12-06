@@ -104,6 +104,14 @@ describe('failDelivery', () => {
         delivery: { status: 'failed', attempts: 1, failedAt: NOW, errorCode: 'network_error' },
       },
     ],
+    [
+      'a claim released when its lease ended',
+      { status: 'queued', attempts: 1 } as const,
+      {
+        outcome: 'failed',
+        delivery: { status: 'failed', attempts: 1, failedAt: NOW, errorCode: 'network_error' },
+      },
+    ],
     ['a live claim', liveClaim, { outcome: 'lease_live', leaseUntil: NOW + 1 }],
     ['a delivered delivery', delivered, { outcome: 'unchanged' }],
     ['a failed delivery', failed, { outcome: 'unchanged' }],
