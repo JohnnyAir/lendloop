@@ -4,9 +4,8 @@ import { headers } from 'next/headers';
 import { ClerkProvider } from '@clerk/nextjs';
 import { GeistMono } from 'geist/font/mono';
 import { GeistSans } from 'geist/font/sans';
+import { APP_HOME } from '@/components/app-nav';
 import { ConvexClientProvider } from '@/components/convex-client-provider';
-import { SiteFooter } from '@/components/site-footer';
-import { SiteHeader } from '@/components/site-header';
 import { ThemeProvider } from '@/components/theme-provider';
 import { cn } from '@/lib/utils';
 import { readPublicConvexUrl } from '@/lib/public-env';
@@ -40,16 +39,12 @@ const RootLayout = async ({ children }: Readonly<{ children: ReactNode }>) => {
           nonce={nonce}
           signInUrl="/sign-in"
           signUpUrl="/sign-up"
-          signInFallbackRedirectUrl="/app"
-          signUpFallbackRedirectUrl="/app"
+          signInFallbackRedirectUrl={APP_HOME}
+          signUpFallbackRedirectUrl={APP_HOME}
           telemetry={false}
         >
           <ConvexClientProvider convexUrl={readPublicConvexUrl(process.env.NEXT_PUBLIC_CONVEX_URL)}>
-            <ThemeProvider nonce={nonce}>
-              <SiteHeader />
-              <main className="flex flex-1 flex-col">{children}</main>
-              <SiteFooter />
-            </ThemeProvider>
+            <ThemeProvider nonce={nonce}>{children}</ThemeProvider>
           </ConvexClientProvider>
         </ClerkProvider>
       </body>

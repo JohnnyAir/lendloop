@@ -20,7 +20,7 @@ afterEach(cleanup);
 describe('HeroActions', () => {
   test.each([
     [false, 'Sign in to lend or borrow', '/sign-in'],
-    [true, 'Go to dashboard', '/app'],
+    [true, 'Browse tools', '/app/tools'],
   ])('given signed in is %s, should link %s to %s', (signedIn, name, expected) => {
     isSignedIn.mockReturnValue(signedIn);
     render(<HeroActions />);

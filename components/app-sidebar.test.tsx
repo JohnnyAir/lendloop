@@ -6,8 +6,14 @@ import { AppSidebar } from './app-sidebar';
 
 const getCurrent = vi.hoisted(() => vi.fn<() => unknown>());
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/app/listings' }));
+const pathname = vi.hoisted(() => vi.fn(() => '/app/listings'));
+
+vi.mock('next/navigation', () => ({ usePathname: pathname }));
 vi.mock('convex/react', () => ({ useQuery: getCurrent }));
+vi.mock('@clerk/nextjs', () => ({
+  useUser: () => ({ user: undefined }),
+  useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }),
+}));
 
 beforeEach(() => {
   // jsdom has no matchMedia; a wide screen renders the desktop sidebar.
@@ -21,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   getCurrent.mockReset();
+  pathname.mockReturnValue('/app/listings');
   vi.unstubAllGlobals();
 });
 
@@ -38,17 +45,29 @@ const renderLinks = () => {
 };
 
 describe('AppSidebar', () => {
-  test('given the listings page, should link every section and mark only listings current', () => {
+  test('given the listings page, should link home and every section and mark only listings current', () => {
     getCurrent.mockReturnValue({ firstName: 'Bob', role: 'user', isTrustedLender: false });
 
     const actual = renderLinks();
     const expected = [
-      { name: 'Dashboard', href: '/app', current: null },
+      { name: 'LendLoop', href: '/', current: null },
       { name: 'Browse tools', href: '/app/tools', current: null },
       { name: 'My listings', href: '/app/listings', current: 'page' },
       { name: 'My requests', href: '/app/requests', current: null },
       { name: 'Incoming requests', href: '/app/incoming', current: null },
     ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a page below listings, should mark only listings current', () => {
+    getCurrent.mockReturnValue({ firstName: 'Bob', role: 'user', isTrustedLender: false });
+    pathname.mockReturnValue('/app/listings/new');
+
+    const actual = renderLinks()
+      .filter(({ current }) => current === 'page')
+      .map(({ href }) => href);
+    const expected = ['/app/listings'];
 
     expect(actual).toEqual(expected);
   });
