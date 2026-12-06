@@ -23,11 +23,13 @@
     "start": "next start",
     "dev:stack": "docker compose --env-file .env.local up -d --wait",
     "dev:stack:down": "docker compose --env-file .env.local down",
+    "seed": "node scripts/seed/run.ts",
     "convex:admin-key": "docker compose --env-file .env.local exec convex-backend ./generate_admin_key.sh"
   },
   "devDependencies": {
     "@edge-runtime/vm": "5.0.0",
     "@eslint/js": "^10.0.1",
+    "@faker-js/faker": "10.6.0",
     "@tailwindcss/postcss": "4.3.3",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",

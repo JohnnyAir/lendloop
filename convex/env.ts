@@ -7,7 +7,8 @@ export type EnvName =
   | 'CLERK_JWT_ISSUER_DOMAIN'
   | 'N8N_REQUEST_WEBHOOK_URL'
   | 'N8N_WEBHOOK_SECRET'
-  | 'CONVEX_WEBHOOK_SECRET';
+  | 'CONVEX_WEBHOOK_SECRET'
+  | 'LENDLOOP_SEED_ENABLED';
 
 type SecretName = Extract<EnvName, 'N8N_WEBHOOK_SECRET' | 'CONVEX_WEBHOOK_SECRET'>;
 
@@ -56,3 +57,10 @@ export const readWebhookUrl = (source: EnvSource = process.env): URL => {
     ? url
     : fail(name, 'must use https outside local development');
 };
+
+/**
+ * True only when the deployment opted in to development seed data with
+ * `LENDLOOP_SEED_ENABLED=true`. Unset or any other value means no.
+ */
+export const isSeedEnabled = (source: EnvSource = process.env): boolean =>
+  source.LENDLOOP_SEED_ENABLED?.trim() === 'true';

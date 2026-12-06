@@ -63,6 +63,7 @@ convex/
   n8n.ts             internal claim, complete, overdue list and failure log behind http.ts
 n8n/workflows/       exported workflow JSON (no secrets, no pinData); n8n/workflows.test.ts runs their Code nodes
 scripts/quality/     the quality:agent gate runner and guards
+scripts/seed/        `npm run seed`: Faker dev data for convex/seed.ts (opt-in per deployment)
 docker-compose.yml   local stack: self-hosted Convex, dashboard, n8n, Mailpit
 ```
 
