@@ -4,13 +4,14 @@ import { rateLimitTables } from 'convex-helpers/server/rateLimit';
 import { CANCEL_REASONS, DECLINE_REASONS, REMOVAL_REASONS } from './model/requests.ts';
 import { CATEGORIES, CONDITIONS } from './model/validators.ts';
 import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
+import { ROLES } from './model/users.ts';
 import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
 
 /** A union validator of string literals, built from a constant list. */
 export const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
   v.union(...values.map((value) => v.literal(value)));
 
-export const roleValidator = v.union(v.literal('user'), v.literal('admin'));
+export const roleValidator = literals(ROLES);
 export const categoryValidator = literals(CATEGORIES);
 export const conditionValidator = literals(CONDITIONS);
 

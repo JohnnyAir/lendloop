@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { toErrorCode } from '@/convex/model/errors';
 import { AdminConsole } from './admin-console';
+
+const catchError = (run: () => unknown): unknown => {
+  try {
+    run();
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+};
 
 const getCurrent = vi.hoisted(() => vi.fn<() => unknown>());
 
@@ -14,6 +24,7 @@ vi.mock('./admin-users', () => ({ AdminUsers: () => <p>Users tab</p> }));
 afterEach(() => {
   cleanup();
   getCurrent.mockReset();
+  vi.restoreAllMocks();
 });
 
 describe('AdminConsole', () => {
@@ -30,15 +41,13 @@ describe('AdminConsole', () => {
     expect(actual).toEqual(expected);
   });
 
-  test('given a user, should explain the page is for admins and show no tabs', () => {
+  test('given a user, should throw FORBIDDEN to the error page and render no tabs', () => {
     getCurrent.mockReturnValue({ firstName: 'Bob', role: 'user', isTrustedLender: false });
-    render(<AdminConsole />);
+    // React logs the error it rethrows; keep the test output clean.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    const actual = {
-      notice: screen.queryByText(/Only admins can use this page/) !== null,
-      tabs: screen.queryAllByRole('tab').length,
-    };
-    const expected = { notice: true, tabs: 0 };
+    const actual = toErrorCode(catchError(() => render(<AdminConsole />)));
+    const expected = 'FORBIDDEN';
 
     expect(actual).toEqual(expected);
   });

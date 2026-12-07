@@ -2,6 +2,7 @@ import type { Auth, UserIdentity } from 'convex/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
+import { isAdminRole } from '../model/users.ts';
 import type { Party } from '../model/requests.ts';
 
 /** The verified identity of the caller, or UNAUTHENTICATED. */
@@ -31,9 +32,6 @@ export const requireUser = async (ctx: QueryCtx): Promise<Doc<'users'>> => {
   return user;
 };
 
-/** True when the user row holds the admin role. The only place the admin rule is written. */
-export const isAdmin = (user: Doc<'users'>): boolean => user.role === 'admin';
-
 /** True when the user is the request's owner or borrower. */
 const isRequestParty = (request: Doc<'borrowRequests'>, userId: Id<'users'>): boolean =>
   request.ownerId === userId || request.borrowerId === userId;
@@ -41,7 +39,7 @@ const isRequestParty = (request: Doc<'borrowRequests'>, userId: Id<'users'>): bo
 /** The caller's user row if it holds the admin role now; the role is read on every call. */
 export const requireAdmin = async (ctx: QueryCtx): Promise<Doc<'users'>> => {
   const user = await requireUser(ctx);
-  if (!isAdmin(user)) throw appError('FORBIDDEN');
+  if (!isAdminRole(user.role)) throw appError('FORBIDDEN');
   return user;
 };
 
@@ -86,7 +84,7 @@ export const requireRequestViewer = async (
   { requestId, user }: Readonly<{ requestId: Id<'borrowRequests'>; user: Doc<'users'> }>,
 ): Promise<Doc<'borrowRequests'>> => {
   const request = await ctx.db.get('borrowRequests', requestId);
-  if (request === null || !(isRequestParty(request, user._id) || isAdmin(user))) {
+  if (request === null || !(isRequestParty(request, user._id) || isAdminRole(user.role))) {
     throw appError('NOT_FOUND');
   }
   return request;

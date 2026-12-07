@@ -1,16 +1,12 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
-import { isCurrentUserAdmin } from '@/features/admin/admin-access';
+import { requireAdminPageAccess } from '@/features/admin/admin-access';
 import { AdminConsole } from '@/features/admin/admin-console';
 
 export const metadata: Metadata = { title: 'Admin' };
 
-/**
- * Admins only: anyone else gets the 404 page, so the route does not reveal an admin area.
- * Convex still checks the role on every admin call; this only keeps the page itself out of view.
- */
+/** Admins only: anyone else gets the 404 page. */
 const AdminPage = async () => {
-  if (!(await isCurrentUserAdmin())) notFound();
+  await requireAdminPageAccess();
   return (
     <section className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
       <div className="flex flex-col gap-1">

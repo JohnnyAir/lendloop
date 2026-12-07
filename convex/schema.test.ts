@@ -4,6 +4,7 @@ import type { payloadValidator } from './automation.ts';
 import type { Delivery } from './model/delivery.ts';
 import type { NotificationPayload } from './model/notifications.ts';
 import type { Availability, RemovalReason, RequestEvent, RequestState } from './model/requests.ts';
+import type { Role } from './model/users.ts';
 import type { Category, Condition } from './model/validators.ts';
 import type {
   categoryValidator,
@@ -13,11 +14,13 @@ import type {
   literals,
   requestEventValidator,
   requestStateValidator,
+  roleValidator,
 } from './schema.ts';
 
 describe('schema validators', () => {
   test('given the model types, should store exactly the same shapes', () => {
     expectTypeOf<Infer<typeof categoryValidator>>().toEqualTypeOf<Category>();
+    expectTypeOf<Infer<typeof roleValidator>>().toEqualTypeOf<Role>();
     expectTypeOf<Infer<typeof conditionValidator>>().toEqualTypeOf<Condition>();
     expectTypeOf<Infer<ReturnType<typeof literals<Availability>>>>().toEqualTypeOf<Availability>();
     expectTypeOf<

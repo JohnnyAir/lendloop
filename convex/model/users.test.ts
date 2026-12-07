@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { toErrorCode } from './errors.ts';
-import { EMAIL_MAX, FIRST_NAME_MAX, parseEmail, parseFirstName, toProfile } from './users.ts';
+import {
+  EMAIL_MAX,
+  FIRST_NAME_MAX,
+  isAdminRole,
+  parseEmail,
+  parseFirstName,
+  toProfile,
+} from './users.ts';
 
 const errorCodeOf = (run: () => unknown): string => {
   try {
@@ -73,6 +80,17 @@ describe('toProfile', () => {
   ])('given %s, should throw EMAIL_UNVERIFIED', (_label, claims) => {
     const actual = errorCodeOf(() => toProfile(claims));
     const expected = 'EMAIL_UNVERIFIED';
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('isAdminRole', () => {
+  test.each([
+    ['admin', true],
+    ['user', false],
+  ] as const)('given the %s role, should answer %s', (role, expected) => {
+    const actual = isAdminRole(role);
 
     expect(actual).toEqual(expected);
   });

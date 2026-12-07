@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useQuery } from 'convex/react';
 import { HandshakeIcon } from 'lucide-react';
 import { api } from '@/convex/_generated/api';
+import { isAdminRole } from '@/convex/model/users';
 import { ADMIN_NAV, APP_NAV, isInSection } from '@/components/app-nav';
 import { NavUser } from '@/components/nav-user';
 import {
@@ -23,7 +24,8 @@ import {
 /** Signed-in navigation (shadcn dashboard-01): home link, sections, and the account menu. */
 export const AppSidebar = (props: ComponentProps<typeof Sidebar>) => {
   const pathname = usePathname();
-  const isAdmin = useQuery(api.users.getCurrent)?.role === 'admin';
+  const current = useQuery(api.users.getCurrent);
+  const isAdmin = current !== undefined && isAdminRole(current.role);
   const nav = isAdmin ? [...APP_NAV, ...ADMIN_NAV] : APP_NAV;
   return (
     <Sidebar {...props}>
