@@ -1,8 +1,8 @@
 // @vitest-environment edge-runtime
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
-import { enqueueEvent } from './lib/requests.ts';
+import { enqueueEvent, enqueueNotification } from './lib/requests.ts';
 import { LEASE_MS, type Delivery } from './model/delivery.ts';
 import type { RequestEvent } from './model/requests.ts';
 import { verifyRequest } from './model/signing.ts';
@@ -162,6 +162,63 @@ describe('enqueueEvent', () => {
 
     const actual = { rows: (await readEvents(t)).length, calls: calls.length };
     const expected = { rows: 1, calls: 1 };
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('automation.deliver for lender notices', () => {
+  const ownerOf = (t: Test, requestId: Id<'borrowRequests'>) =>
+    t.run(async (ctx) => {
+      const request = await ctx.db.get('borrowRequests', requestId);
+      if (request === null) throw new Error('Seeded request missing');
+      return { toolId: request.toolId, ownerId: request.ownerId };
+    });
+
+  test('given a removed listing, should send the owner only their name, email and the tool name', async () => {
+    const calls = stubWebhook([{ status: 200 }]);
+    const { t, requestId } = await setup();
+    const { toolId } = await ownerOf(t, requestId);
+    await t.run((ctx) =>
+      enqueueNotification(ctx, {
+        idempotencyKey: 'notify:tool:t1:removed',
+        notice: { kind: 'listing_removed', toolId },
+      }),
+    );
+    await advance(t, 1);
+
+    const actual = JSON.parse(calls[0]?.body ?? 'null') as unknown;
+    const expected = {
+      eventKey: 'notify:tool:t1:removed',
+      type: 'listing.removed',
+      recipient: { email: 'alice@example.com', firstName: 'Alice' },
+      tool: { name: 'Cordless drill' },
+    };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test.each([
+    [true, 'trusted_lender.marked'],
+    [false, 'trusted_lender.unmarked'],
+  ] as const)('given trusted %s, should send %s with only the recipient', async (trusted, type) => {
+    const calls = stubWebhook([{ status: 200 }]);
+    const { t, requestId } = await setup();
+    const { ownerId } = await ownerOf(t, requestId);
+    await t.run((ctx) =>
+      enqueueNotification(ctx, {
+        idempotencyKey: 'notify:user:u1:x:1',
+        notice: { kind: 'trusted_lender_changed', userId: ownerId, trusted },
+      }),
+    );
+    await advance(t, 1);
+
+    const actual = JSON.parse(calls[0]?.body ?? 'null') as unknown;
+    const expected = {
+      eventKey: 'notify:user:u1:x:1',
+      type,
+      recipient: { email: 'alice@example.com', firstName: 'Alice' },
+    };
 
     expect(actual).toEqual(expected);
   });
@@ -483,6 +540,45 @@ describe('automation.deliver', () => {
 
     const actual = calls.length;
     const expected = 0;
+
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe('admin actions on a lender', () => {
+  test('given an admin who removes a listing and marks then unmarks its owner, should email the owner each time', async () => {
+    const calls = stubWebhook([{ status: 200 }]);
+    const t = createTest();
+    const alice = t.withIdentity(createIdentity());
+    const ada = t.withIdentity(
+      createIdentity({ subject: 'user_ada', givenName: 'Ada', email: 'ada@example.com' }),
+    );
+    const aliceId = await alice.mutation(api.users.ensureCurrent, {});
+    await ada.mutation(api.users.ensureCurrent, {});
+    await t.mutation(internal.admin.setRole, { email: 'ada@example.com', role: 'admin' });
+    const toolId = await alice.mutation(api.tools.create, {
+      name: 'Cordless drill',
+      category: 'power_tools',
+      condition: 'good',
+      description: 'Two batteries included.',
+    });
+    await ada.mutation(api.admin.removeTool, { toolId });
+    await advance(t, 1);
+    await ada.mutation(api.admin.setTrustedLender, { userId: aliceId, trusted: true });
+    await advance(t, 1);
+    await ada.mutation(api.admin.setTrustedLender, { userId: aliceId, trusted: false });
+    await advance(t, 1);
+
+    const actual = calls.map(({ body }) => {
+      const { type, recipient, tool } = JSON.parse(body) as Readonly<Record<string, unknown>>;
+      return { type, recipient, ...(tool === undefined ? {} : { tool }) };
+    });
+    const recipient = { email: 'alice@example.com', firstName: 'Alice' };
+    const expected = [
+      { type: 'listing.removed', recipient, tool: { name: 'Cordless drill' } },
+      { type: 'trusted_lender.marked', recipient },
+      { type: 'trusted_lender.unmarked', recipient },
+    ];
 
     expect(actual).toEqual(expected);
   });

@@ -6,9 +6,15 @@
  */
 import { v, type Infer } from 'convex/values';
 import { internal } from './_generated/api';
-import { internalAction, internalMutation, internalQuery } from './_generated/server';
+import type { Doc } from './_generated/dataModel';
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+  type QueryCtx,
+} from './_generated/server';
 import { readSecret, readWebhookUrl } from './env.ts';
-import { scheduleLeaseExpiry } from './lib/requests.ts';
+import { requestOf, scheduleLeaseExpiry } from './lib/requests.ts';
 import { literals } from './schema.ts';
 import {
   classifyResponse,
@@ -21,8 +27,12 @@ import {
   type SendOutcome,
 } from './model/delivery.ts';
 import {
+  buildListingRemovedPayload,
   buildNotificationPayload,
-  NOTIFICATION_TYPES,
+  buildTrustedLenderPayload,
+  isPushedNotice,
+  REQUEST_NOTIFICATION_TYPES,
+  TRUSTED_LENDER_TYPES,
   type NotificationPayload,
 } from './model/notifications.ts';
 import { CANCEL_REASONS, DECLINE_REASONS, selectRecipient } from './model/requests.ts';
@@ -35,15 +45,30 @@ import { SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from './model/signing
  */
 const WEBHOOK_TIMEOUT_MS = 30_000;
 
+const recipientValidator = v.object({ email: v.string(), firstName: v.string() });
+
 /** Mirrors `NotificationPayload` in model/notifications.ts. */
-export const payloadValidator = v.object({
-  eventKey: v.string(),
-  type: literals(NOTIFICATION_TYPES),
-  reason: v.optional(literals([...DECLINE_REASONS, ...CANCEL_REASONS])),
-  recipient: v.object({ email: v.string(), firstName: v.string() }),
-  tool: v.object({ name: v.string() }),
-  dates: v.object({ start: v.string(), end: v.string() }),
-});
+export const payloadValidator = v.union(
+  v.object({
+    eventKey: v.string(),
+    type: literals(REQUEST_NOTIFICATION_TYPES),
+    reason: v.optional(literals([...DECLINE_REASONS, ...CANCEL_REASONS])),
+    recipient: recipientValidator,
+    tool: v.object({ name: v.string() }),
+    dates: v.object({ start: v.string(), end: v.string() }),
+  }),
+  v.object({
+    eventKey: v.string(),
+    type: v.literal('listing.removed'),
+    recipient: recipientValidator,
+    tool: v.object({ name: v.string() }),
+  }),
+  v.object({
+    eventKey: v.string(),
+    type: literals(TRUSTED_LENDER_TYPES),
+    recipient: recipientValidator,
+  }),
+);
 
 const loadedValidator = v.union(
   v.object({ status: v.literal('finished') }),
@@ -53,10 +78,38 @@ const loadedValidator = v.union(
 
 type Loaded = Infer<typeof loadedValidator>;
 
+type LenderNotice = Extract<
+  Doc<'automationEvents'>['notice'],
+  { kind: 'listing_removed' | 'trusted_lender_changed' }
+>;
+
+/** The payload for a lender notice, read from the tool or user it names. */
+const loadLenderNotice = async (
+  ctx: QueryCtx,
+  { notice, eventKey }: Readonly<{ notice: LenderNotice; eventKey: string }>,
+): Promise<Loaded> => {
+  if (notice.kind === 'trusted_lender_changed') {
+    const user = await ctx.db.get('users', notice.userId);
+    if (user === null) return { status: 'data_missing' };
+    return {
+      status: 'ready',
+      payload: buildTrustedLenderPayload({ eventKey, recipient: user, trusted: notice.trusted }),
+    };
+  }
+  const tool = await ctx.db.get('tools', notice.toolId);
+  if (tool === null) return { status: 'data_missing' };
+  const owner = await ctx.db.get('users', tool.ownerId);
+  if (owner === null) return { status: 'data_missing' };
+  return {
+    status: 'ready',
+    payload: buildListingRemovedPayload({ eventKey, recipient: owner, toolName: tool.name }),
+  };
+};
+
 /**
  * The payload for a queued or claimed notification. `finished` when it was delivered, Convex
- * gave up, or the row is not a notification; `data_missing` when a row it needs is gone, which
- * nothing in the app does (rows are never hard-deleted).
+ * gave up, or the row is a reminder; `data_missing` when a row it needs is gone, which nothing
+ * in the app does (rows are never hard-deleted).
  */
 export const loadNotification = internalQuery({
   args: { eventId: v.id('automationEvents') },
@@ -64,12 +117,16 @@ export const loadNotification = internalQuery({
   handler: async (ctx, { eventId }): Promise<Loaded> => {
     const row = await ctx.db.get('automationEvents', eventId);
     if (row === null) return { status: 'data_missing' };
-    if (row.notice.kind !== 'request_notification') return { status: 'finished' };
     const { status } = row.delivery;
     if (status === 'delivered' || status === 'failed') return { status: 'finished' };
-    const request = await ctx.db.get('borrowRequests', row.requestId);
+    const { notice } = row;
+    if (notice.kind === 'overdue_reminder') return { status: 'finished' };
+    if (notice.kind !== 'request_notification') {
+      return loadLenderNotice(ctx, { notice, eventKey: row.idempotencyKey });
+    }
+    const request = await requestOf(ctx, row);
     if (request === null) return { status: 'data_missing' };
-    const { event } = row.notice;
+    const { event } = notice;
     const recipientId = selectRecipient(event) === 'owner' ? request.ownerId : request.borrowerId;
     const [tool, recipient] = await Promise.all([
       ctx.db.get('tools', request.toolId),
@@ -91,7 +148,7 @@ export const loadNotification = internalQuery({
 });
 
 /**
- * Returns a request notification to the queue when n8n's claim expires without a completion,
+ * Returns a pushed notification to the queue when n8n's claim expires without a completion,
  * so it never looks in progress. A pending retry claims it again; otherwise the lease-expiry
  * check scheduled by deliver records it as failed. A late completion still marks it delivered.
  */
@@ -100,7 +157,7 @@ export const releaseExpiredClaim = internalMutation({
   returns: v.null(),
   handler: async (ctx, { eventId }) => {
     const row = await ctx.db.get('automationEvents', eventId);
-    if (row?.notice.kind !== 'request_notification') return null;
+    if (row === null || !isPushedNotice(row.notice)) return null;
     const result = releaseDelivery(row.delivery, { now: Date.now() });
     if (result.outcome === 'released') {
       await ctx.db.patch('automationEvents', eventId, { delivery: result.delivery });

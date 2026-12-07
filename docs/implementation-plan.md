@@ -350,12 +350,12 @@ Together they bound the rows an approval or a removal cascade touches.
 
 ### `automationEvents` (outbox and activity log)
 
-| Field            | Type                                                                                                                                                                                           | Notes                                                                                                 |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `requestId`      | `Id<'borrowRequests'>`                                                                                                                                                                         |                                                                                                       |
-| `notice`         | `{ kind: 'request_notification'; event }` (the status entered, with its reason) \| `{ kind: 'overdue_reminder'; date }`                                                                        | The payload builder derives the type, reason and recipient from `event`                               |
-| `idempotencyKey` | string                                                                                                                                                                                         | `notificationKey`: `notify:<requestId>:<status>[:<reason>]`, or `reminder:<requestId>:<date>`; unique |
-| `delivery`       | `{ status: 'queued'; attempts }`<br>`{ status: 'claimed'; attempts; leaseUntil }`<br>`{ status: 'delivered'; attempts; deliveredAt }`<br>`{ status: 'failed'; attempts; failedAt; errorCode }` | No error bodies and no PII                                                                            |
+| Field            | Type                                                                                                                                                                                                                      | Notes                                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `requestId`      | `Id<'borrowRequests'>`, optional                                                                                                                                                                                          | Absent for lender notices about an admin action                                                                                                                                                     |
+| `notice`         | `{ kind: 'request_notification'; event }` (the status entered, with its reason) \| `{ kind: 'overdue_reminder'; date }` \| `{ kind: 'listing_removed'; toolId }` \| `{ kind: 'trusted_lender_changed'; userId; trusted }` | The payload builder derives the type, reason and recipient from `event`                                                                                                                             |
+| `idempotencyKey` | string                                                                                                                                                                                                                    | `notify:<requestId>:<status>[:<reason>]`, `reminder:<requestId>:<date>`, `notify:tool:<toolId>:removed` or `notify:user:<userId>:trusted:<time>` or `notify:user:<userId>:untrusted:<time>`; unique |
+| `delivery`       | `{ status: 'queued'; attempts }`<br>`{ status: 'claimed'; attempts; leaseUntil }`<br>`{ status: 'delivered'; attempts; deliveredAt }`<br>`{ status: 'failed'; attempts; failedAt; errorCode }`                            | No error bodies and no PII                                                                                                                                                                          |
 
 Ordering uses Convex's built-in `_creationTime`. Indexes: `by_key`
 (`idempotencyKey`), `by_request` (`requestId`), `by_delivery_status`
@@ -441,6 +441,11 @@ The recipient comes from the transition table in section 4, and
 `request.created` goes to the owner. The payload carries
 no ids other than `eventKey`, no email of the other party, and no description
 or note.
+
+Lender notices about an admin action use the same webhook with a smaller
+payload: `listing.removed` carries `eventKey`, `type`, `recipient` and `tool`;
+`trusted_lender.marked` and `trusted_lender.unmarked` carry `eventKey`, `type`
+and `recipient`. Neither carries dates or the admin's identity.
 
 ### n8n → Convex (AUT-2, AUT-5, AUT-6)
 

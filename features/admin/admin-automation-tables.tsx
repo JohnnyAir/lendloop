@@ -57,7 +57,7 @@ export const AdminDeliveriesTable = ({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Tool</TableHead>
+                <TableHead>About</TableHead>
                 <TableHead>What happened</TableHead>
                 <TableHead>Reason</TableHead>
                 <TableHead className="text-right">Attempts</TableHead>
@@ -66,7 +66,7 @@ export const AdminDeliveriesTable = ({
             <TableBody>
               {state.items.map((row) => (
                 <TableRow key={row.activity.activityId}>
-                  <TableCell className="font-medium">{row.tool.name}</TableCell>
+                  <TableCell className="font-medium">{row.subject}</TableCell>
                   <TableCell className="whitespace-normal">
                     <ActivityEntry activity={row.activity} now={now} />
                   </TableCell>

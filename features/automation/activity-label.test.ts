@@ -16,6 +16,11 @@ const reminder = (delivery: Activity['delivery']): Activity => ({
   delivery,
 });
 
+const lenderNotice = (
+  notice: Extract<Activity['notice'], { kind: 'listing_removed' | 'trusted_lender_changed' }>,
+  delivery: Activity['delivery'],
+): Activity => ({ activityId: 'event_1', notice, delivery });
+
 describe('toActivityLabel', () => {
   test.each([
     [
@@ -52,6 +57,29 @@ describe('toActivityLabel', () => {
       'a failed reminder',
       reminder({ status: 'failed', at: 4 }),
       { text: 'Reminder failed', tone: 'error', at: 4 },
+    ],
+    [
+      'a sent listing removal notice',
+      lenderNotice({ kind: 'listing_removed' }, { status: 'delivered', at: 6 }),
+      { text: 'Lender notified of the listing removal', tone: 'normal', at: 6 },
+    ],
+    [
+      'a failed listing removal notice',
+      lenderNotice({ kind: 'listing_removed' }, { status: 'failed', at: 6 }),
+      { text: 'Lender notification failed', tone: 'error', at: 6 },
+    ],
+    [
+      'a sent Trusted Lender mark notice',
+      lenderNotice(
+        { kind: 'trusted_lender_changed', trusted: true },
+        { status: 'delivered', at: 8 },
+      ),
+      { text: 'Lender notified of the Trusted Lender mark', tone: 'normal', at: 8 },
+    ],
+    [
+      'a queued Trusted Lender unmark notice',
+      lenderNotice({ kind: 'trusted_lender_changed', trusted: false }, { status: 'queued', at: 8 }),
+      { text: 'Notifying the lender of the removed Trusted Lender mark', tone: 'pending', at: 8 },
     ],
   ])('given %s, should read %j', (_label, activity, expected) => {
     const actual = toActivityLabel(activity, { now: NOW });

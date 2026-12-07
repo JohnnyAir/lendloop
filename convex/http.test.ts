@@ -455,6 +455,27 @@ describe('POST /n8n/deliveries/claim for a request notification', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given a lender notice claim n8n never completes, should return it to the queue when the lease ends', async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const seeded = await setup();
+    const eventKey = 'notify:tool:t1:removed';
+    await seeded.t.run((ctx) =>
+      ctx.db.insert('automationEvents', {
+        idempotencyKey: eventKey,
+        notice: { kind: 'listing_removed', toolId: seeded.toolId },
+        delivery: { status: 'queued', attempts: 0 },
+      }),
+    );
+    await send(seeded.t, CLAIM, { kind: 'request_notification', eventKey });
+
+    vi.advanceTimersByTime(LEASE_MS + 1);
+    await seeded.t.finishInProgressScheduledFunctions();
+    const actual = (await readEvents(seeded.t))[0]?.delivery;
+    const expected = { status: 'queued', attempts: 1 };
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given a completion that arrives after the claim was released, should still mark it delivered', async () => {
     vi.useFakeTimers({ now: Date.now() });
     const seeded = await setup();
@@ -519,6 +540,33 @@ describe('POST /n8n/deliveries/claim for a request notification', () => {
     const [event] = await readEvents(seeded.t);
     const actual = event?.delivery;
     const expected = expired;
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a lender notice with no request, should claim and complete it by its key', async () => {
+    const seeded = await setup();
+    const eventKey = 'notify:tool:t1:removed';
+    await seeded.t.run((ctx) =>
+      ctx.db.insert('automationEvents', {
+        idempotencyKey: eventKey,
+        notice: { kind: 'listing_removed', toolId: seeded.toolId },
+        delivery: { status: 'queued', attempts: 0 },
+      }),
+    );
+
+    const claimed = await send(seeded.t, CLAIM, { kind: 'request_notification', eventKey });
+    const completed = await send(seeded.t, COMPLETE, { eventKey });
+    const actual = {
+      claim: claimed.body,
+      complete: completed.status,
+      delivery: (await readEvents(seeded.t))[0]?.delivery.status,
+    };
+    const expected = {
+      claim: { decision: 'proceed', eventKey },
+      complete: 200,
+      delivery: 'delivered',
+    };
 
     expect(actual).toEqual(expected);
   });

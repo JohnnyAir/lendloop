@@ -56,6 +56,25 @@ const REMINDER_TEXT: Readonly<Record<ActivityOutcome, string>> = {
   failed: 'Reminder failed',
 };
 
+const toText = (notice: Activity['notice'], outcome: ActivityOutcome): string => {
+  switch (notice.kind) {
+    case 'overdue_reminder':
+      return REMINDER_TEXT[outcome];
+    case 'request_notification':
+      return notificationText(outcome, {
+        party: PARTY[notice.recipient],
+        event: EVENT[notice.event.status],
+      });
+    case 'listing_removed':
+      return notificationText(outcome, { party: PARTY.owner, event: 'the listing removal' });
+    case 'trusted_lender_changed':
+      return notificationText(outcome, {
+        party: PARTY.owner,
+        event: notice.trusted ? 'the Trusted Lender mark' : 'the removed Trusted Lender mark',
+      });
+  }
+};
+
 /**
  * What one notification or reminder says to a reader at `now`. Failed and unconfirmed
  * deliveries get their own wording and tone, so they are never shown as sent.
@@ -65,12 +84,9 @@ export const toActivityLabel = (
   { now }: Readonly<{ now: number }>,
 ): ActivityLabel => {
   const outcome = toActivityOutcome(delivery, { now });
-  const text =
-    notice.kind === 'overdue_reminder'
-      ? REMINDER_TEXT[outcome]
-      : notificationText(outcome, {
-          party: PARTY[notice.recipient],
-          event: EVENT[notice.event.status],
-        });
-  return { text, tone: TONE[outcome], at: activityTime(delivery, { now }) };
+  return {
+    text: toText(notice, outcome),
+    tone: TONE[outcome],
+    at: activityTime(delivery, { now }),
+  };
 };

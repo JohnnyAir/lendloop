@@ -267,6 +267,45 @@ describe('request-notification "Verify signature"', () => {
     await expect(actual).rejects.toThrow('Notification payload does not match the contract');
   });
 
+  const LENDER = {
+    eventKey: 'notify:x',
+    recipient: { email: 'bob@example.com', firstName: 'Bob' },
+  };
+
+  test.each([
+    ['a Trusted Lender mark', { ...LENDER, type: 'trusted_lender.marked' }],
+    ['a removed listing', { ...LENDER, type: 'listing.removed', tool: { name: 'Drill' } }],
+  ])(
+    'given a signed lender notice for %s, should accept it without dates',
+    async (_label, payload) => {
+      const body = JSON.stringify(payload);
+      const { timestamp, signature } = await signed({ body });
+
+      const actual = await verify({
+        body,
+        headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+      });
+      const expected = [{ json: { valid: true, payload } }];
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ['a removed listing without its tool', { ...LENDER, type: 'listing.removed' }],
+    ['an unknown type', { ...LENDER, type: 'trusted_lender.revoked' }],
+  ])('given a signed lender notice with %s, should fail loudly', async (_label, payload) => {
+    const body = JSON.stringify(payload);
+    const { timestamp, signature } = await signed({ body });
+
+    const actual = verify({
+      body,
+      headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+    });
+
+    await expect(actual).rejects.toThrow('Notification payload does not match the contract');
+  });
+
   test.each([
     ['a short secret', 'short'],
     ['the public vector secret', SHARED.secret],
@@ -563,6 +602,9 @@ describe('request-notification "Render email"', () => {
     'request.cancelled:listing_removed': 'Cancelled: Drill',
     'request.cancelled:expired': 'Expired: Drill',
     'request.returned': 'Returned: Drill',
+    'listing.removed': 'Listing removed: Drill',
+    'trusted_lender.marked': 'You are now a Trusted Lender',
+    'trusted_lender.unmarked': 'Your Trusted Lender mark was removed',
   };
   const WITH_REASONS: Readonly<Record<string, readonly string[]>> = {
     'request.declined': DECLINE_REASONS,
@@ -586,6 +628,43 @@ describe('request-notification "Render email"', () => {
 
       const actual = result[0]?.json.subject;
       const expected = SUBJECTS[key];
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  test.each([
+    [
+      'a removed listing',
+      { type: 'listing.removed', tool: { name: 'Drill' } },
+      'Listing removed: Drill',
+      'Hi Bob,\n\nAn admin removed your Drill listing from LendLoop. Its open requests and loans ' +
+        'that had not started were cancelled, and those borrowers were told. A loan in progress ' +
+        'stays until the tool is returned.\n\nLendLoop',
+    ],
+    [
+      'a Trusted Lender mark',
+      { type: 'trusted_lender.marked' },
+      'You are now a Trusted Lender',
+      'Hi Bob,\n\nAn admin marked you as a Trusted Lender on LendLoop. Neighbours now see a ' +
+        'Trusted Lender badge on your listings.\n\nLendLoop',
+    ],
+    [
+      'a removed Trusted Lender mark',
+      { type: 'trusted_lender.unmarked' },
+      'Your Trusted Lender mark was removed',
+      'Hi Bob,\n\nAn admin removed your Trusted Lender mark on LendLoop. Your listings no ' +
+        'longer show the badge.\n\nLendLoop',
+    ],
+  ] as const)(
+    'given %s with no dates, should write the lender a plain-text email',
+    async (_label, fields, subject, text) => {
+      const actual = await render({
+        eventKey: 'notify:x',
+        recipient: { email: 'bob@example.com', firstName: 'Bob' },
+        ...fields,
+      });
+      const expected = [{ json: { to: 'bob@example.com', subject, text } }];
 
       expect(actual).toEqual(expected);
     },

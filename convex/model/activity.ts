@@ -1,10 +1,15 @@
 import type { Delivery } from './delivery.ts';
 import { selectRecipient, type Party, type RequestEvent } from './requests.ts';
 
-/** What an automation row was about: a request notification to a party, or an overdue reminder. */
+/**
+ * What an automation row was about: a request notification to a party, an overdue reminder, or
+ * a notice to a lender that an admin removed their listing or changed their Trusted Lender mark.
+ */
 export type ActivityNotice =
   | Readonly<{ kind: 'request_notification'; event: RequestEvent; recipient: Party }>
-  | Readonly<{ kind: 'overdue_reminder'; date: string }>;
+  | Readonly<{ kind: 'overdue_reminder'; date: string }>
+  | Readonly<{ kind: 'listing_removed' }>
+  | Readonly<{ kind: 'trusted_lender_changed'; trusted: boolean }>;
 
 /**
  * How far a delivery got, with the time of its latest step: when it was queued, sent or given
@@ -28,9 +33,29 @@ type StoredActivity<Id extends string> = Readonly<{
   _creationTime: number;
   notice:
     | Readonly<{ kind: 'request_notification'; event: RequestEvent }>
-    | Readonly<{ kind: 'overdue_reminder'; date: string }>;
+    | Readonly<{ kind: 'overdue_reminder'; date: string }>
+    | Readonly<{ kind: 'listing_removed' }>
+    | Readonly<{ kind: 'trusted_lender_changed'; trusted: boolean }>;
   delivery: Delivery;
 }>;
+
+/** The notice as a reader sees it: no tool or user id. */
+const toActivityNotice = (notice: StoredActivity<string>['notice']): ActivityNotice => {
+  switch (notice.kind) {
+    case 'request_notification':
+      return {
+        kind: 'request_notification',
+        event: notice.event,
+        recipient: selectRecipient(notice.event),
+      };
+    case 'overdue_reminder':
+      return { kind: 'overdue_reminder', date: notice.date };
+    case 'listing_removed':
+      return { kind: 'listing_removed' };
+    case 'trusted_lender_changed':
+      return { kind: 'trusted_lender_changed', trusted: notice.trusted };
+  }
+};
 
 const toActivityDelivery = (delivery: Delivery, createdAt: number): ActivityDelivery => {
   switch (delivery.status) {
@@ -51,14 +76,7 @@ const toActivityDelivery = (delivery: Delivery, createdAt: number): ActivityDeli
  */
 export const toActivity = <Id extends string>(row: StoredActivity<Id>): Activity<Id> => ({
   activityId: row._id,
-  notice:
-    row.notice.kind === 'request_notification'
-      ? {
-          kind: 'request_notification',
-          event: row.notice.event,
-          recipient: selectRecipient(row.notice.event),
-        }
-      : { kind: 'overdue_reminder', date: row.notice.date },
+  notice: toActivityNotice(row.notice),
   delivery: toActivityDelivery(row.delivery, row._creationTime),
 });
 

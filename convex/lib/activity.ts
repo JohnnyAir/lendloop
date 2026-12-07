@@ -17,6 +17,8 @@ export const activityValidator = v.object({
       recipient: literals(['owner', 'borrower']),
     }),
     v.object({ kind: v.literal('overdue_reminder'), date: v.string() }),
+    v.object({ kind: v.literal('listing_removed') }),
+    v.object({ kind: v.literal('trusted_lender_changed'), trusted: v.boolean() }),
   ),
   delivery: v.union(
     v.object({ status: v.literal('queued'), at: v.number() }),

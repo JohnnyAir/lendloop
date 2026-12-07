@@ -111,11 +111,19 @@ export default defineSchema({
     .index('by_status_start', ['state.status', 'startDate']),
   // The outbox and activity log: one row per notification or reminder, keyed for idempotency.
   automationEvents: defineTable({
-    requestId: v.id('borrowRequests'),
+    // The request a notification or reminder is about; absent for notices to a lender about an
+    // admin action, which name their tool or user in `notice`.
+    requestId: v.optional(v.id('borrowRequests')),
     idempotencyKey: v.string(),
     notice: v.union(
       v.object({ kind: v.literal('request_notification'), event: requestEventValidator }),
       v.object({ kind: v.literal('overdue_reminder'), date: v.string() }),
+      v.object({ kind: v.literal('listing_removed'), toolId: v.id('tools') }),
+      v.object({
+        kind: v.literal('trusted_lender_changed'),
+        userId: v.id('users'),
+        trusted: v.boolean(),
+      }),
     ),
     delivery: deliveryValidator,
   })

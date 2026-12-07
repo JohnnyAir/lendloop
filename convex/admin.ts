@@ -1,13 +1,13 @@
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v, type Infer } from 'convex/values';
 import { internalMutation, type QueryCtx } from './_generated/server';
-import type { Doc } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { literals, roleValidator } from './schema.ts';
 import { activityValidator, latestActivity } from './lib/activity.ts';
 import { adminMutation, adminQuery } from './lib/functions.ts';
 import { clampPage } from './lib/paging.ts';
 import { firstNameOf } from './lib/users.ts';
-import { toStoredRange } from './lib/requests.ts';
+import { enqueueNotification, requestOf, toStoredRange } from './lib/requests.ts';
 import { requireIsoDate } from './lib/time.ts';
 import { removeListing } from './lib/tools.ts';
 import { toActivity } from './model/activity.ts';
@@ -15,6 +15,7 @@ import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
 import { appError } from './model/errors.ts';
 import { LOAN_PHASES, LOAN_STATUSES, loanPhase } from './model/requests.ts';
 import { toLocalDate, type IsoDate } from './model/time.ts';
+import { listingRemovedKey, trustedLenderKey } from './model/notifications.ts';
 import { isTrustedLender, parseEmail } from './model/users.ts';
 import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
 
@@ -46,6 +47,7 @@ export const setRole = internalMutation({
 /**
  * Admin: removes any listed tool, recording `admin_removed`. Runs the same cascade as an
  * owner's removal, but is allowed while the tool is on loan; that loan stays until returned.
+ * The owner is told by email; borrowers hear through their cancelled requests.
  */
 export const removeTool = adminMutation({
   args: { toolId: v.id('tools') },
@@ -60,6 +62,10 @@ export const removeTool = adminMutation({
       reason: 'admin_removed',
       now,
       asOf: toLocalDate(now),
+    });
+    await enqueueNotification(ctx, {
+      idempotencyKey: listingRemovedKey(toolId),
+      notice: { kind: 'listing_removed', toolId },
     });
     console.info(
       JSON.stringify({ event: 'listing_removed_by_admin', toolId, adminId: ctx.user._id }),
@@ -161,8 +167,14 @@ export const setTrustedLender = adminMutation({
     const user = await ctx.db.get('users', userId);
     if (user === null) throw appError('NOT_FOUND');
     if (isTrustedLender(user) === trusted) return null;
+    const now = Date.now();
     await ctx.db.patch('users', userId, {
-      trustedLender: trusted ? { markedBy: ctx.user._id, markedAt: Date.now() } : undefined,
+      trustedLender: trusted ? { markedBy: ctx.user._id, markedAt: now } : undefined,
+    });
+    // Keyed by time, so each later mark or unmark is a notice of its own.
+    await enqueueNotification(ctx, {
+      idempotencyKey: trustedLenderKey({ userId, trusted, at: now }),
+      notice: { kind: 'trusted_lender_changed', userId, trusted },
     });
     console.info(
       JSON.stringify({ event: 'trusted_lender_changed', userId, trusted, adminId: ctx.user._id }),
@@ -170,6 +182,31 @@ export const setTrustedLender = adminMutation({
     return null;
   },
 });
+
+/**
+ * What an automation row is about, for the admin failures list: its tool's name, or the user's
+ * first name for a Trusted Lender notice. Rows are never deleted, so a missing one is corrupt data.
+ */
+const automationSubject = async (ctx: QueryCtx, row: Doc<'automationEvents'>): Promise<string> => {
+  const toolName = async (toolId: Id<'tools'>) => {
+    const tool = await ctx.db.get('tools', toolId);
+    if (tool === null) throw new Error('Automation tool not found');
+    return tool.name;
+  };
+  const { notice } = row;
+  switch (notice.kind) {
+    case 'trusted_lender_changed':
+      return (await firstNameOf(ctx, notice.userId)).firstName;
+    case 'listing_removed':
+      return toolName(notice.toolId);
+    case 'request_notification':
+    case 'overdue_reminder': {
+      const request = await requestOf(ctx, row);
+      if (request === null) throw new Error('Automation request not found');
+      return toolName(request.toolId);
+    }
+  }
+};
 
 /**
  * Admin: notifications and reminders Convex gave up on (`failed`), or that n8n claimed and has
@@ -183,7 +220,7 @@ export const listAutomationFailures = adminQuery({
   },
   returns: paginationResultValidator(
     v.object({
-      tool: v.object({ name: v.string() }),
+      subject: v.string(),
       activity: activityValidator,
       attempts: v.number(),
       errorCode: v.optional(literals(DELIVERY_ERROR_CODES)),
@@ -197,13 +234,8 @@ export const listAutomationFailures = adminQuery({
       .paginate(clampPage(paginationOpts));
     const page = await Promise.all(
       result.page.map(async (row) => {
-        const request = await ctx.db.get('borrowRequests', row.requestId);
-        // Requests are never deleted, so a missing one means corrupt data.
-        if (request === null) throw new Error('Automation request not found');
-        const tool = await ctx.db.get('tools', request.toolId);
-        if (tool === null) throw new Error('Automation tool not found');
         return {
-          tool: { name: tool.name },
+          subject: await automationSubject(ctx, row),
           activity: toActivity(row),
           attempts: row.delivery.attempts,
           ...(row.delivery.status === 'failed' ? { errorCode: row.delivery.errorCode } : {}),

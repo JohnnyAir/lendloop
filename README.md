@@ -218,6 +218,21 @@ twice. Once the mutation commits, `automation.deliver` POSTs a minimal payload
 dates; no ids other than the event key, which contains the request id, and no
 notes or details of the other party) to `N8N_REQUEST_WEBHOOK_URL`.
 
+Admin actions on a lender go through the same outbox and webhook:
+
+- An admin removing a listing tells its owner (`listing.removed`, keyed
+  `notify:tool:<toolId>:removed`, with the tool name). An owner removing their
+  own listing sends nothing to them; borrowers hear through their cancelled
+  requests either way.
+- An admin marking or unmarking a Trusted Lender tells that user
+  (`trusted_lender.marked` / `trusted_lender.unmarked`, keyed
+  `notify:user:<userId>:trusted|untrusted:<time>`). Setting the mark it already
+  has sends nothing.
+- These payloads carry only the event key, type, the recipient's email and
+  first name, and the tool name for a removal: no dates and nothing about the
+  admin. n8n claims them like request notifications, with
+  `{ kind: 'request_notification', eventKey }`.
+
 - n8n answers `200` only after it has sent the email and completed the event.
 - `429`, `5xx` and network errors are retried after 1, 5, 15 and 30 minutes, five
   attempts in all, then recorded as `failed`. Any other status, such as `401` on
