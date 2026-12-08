@@ -376,12 +376,8 @@ can include a recipient's email, are kept for 7 days for debugging
 
 ## Production readiness
 
-What is already production-grade: authorization in every Convex function,
-HMAC signing with a timestamp window in both directions, an idempotent outbox
-with retries and leases, rate limits on tool and request creation and on the
-n8n endpoints, an error workflow that alerts the operator and records the
-failure in Convex, and admin roles that can only be set from the CLI. To run
-LendLoop for real neighbourhoods, I would add the following.
+The sections above describe what is already in place. To run LendLoop for
+real neighbourhoods, I would add the following.
 
 **Infrastructure**
 
@@ -390,15 +386,17 @@ LendLoop for real neighbourhoods, I would add the following.
 - Secrets in a managed vault with scheduled rotation. Rotating an HMAC secret
   would accept the old and new values for a short overlap.
 - n8n on a managed or highly available deployment: queue mode with Redis
-  workers, Postgres instead of SQLite, HTTPS and SSO for the editor, and a rate
-  limit on the public webhook at the reverse proxy.
-- A per-message nonce on signed calls. Today a replay inside the five-minute
-  window is harmless because claims and completions are idempotent, but a nonce
-  store would reject it outright.
+  workers, Postgres instead of SQLite, and HTTPS and SSO for the editor. TLS
+  on every hop between n8n and Convex, including inside the cluster.
+- A per-message nonce on signed calls. Today a replayed claim, completion or
+  failure report inside the five-minute window has no effect, because those
+  writes are idempotent. A replayed overdue-loans read would still return the
+  same page of borrower emails, and a nonce store would close that.
 
 **Reliability and observability**
 
-- Rate limits on the remaining mutations (edit, approve, decline, return).
+- Rate limits on every other public mutation. Today only tool and request
+  creation and the n8n endpoints are limited.
 - Structured logs shipped to a log store, Sentry for the app and Convex, and
   paging on the error workflow rather than email alone.
 - A way for admins to requeue `failed` notifications once the cause is fixed;
@@ -408,10 +406,11 @@ LendLoop for real neighbourhoods, I would add the following.
 
 **Admin access and compliance**
 
-- Keep admin provisioning out of band, as it is now (`admin:setRole` is an
-  internal mutation). Let existing admins grant admin in the app only with MFA,
-  a second admin's approval and short sessions, and later split the role into
-  narrower ones such as moderator and support.
+- Keep admin provisioning out of band, as it is now: `admin:setRole` is an
+  internal mutation, so only an operator with the deployment admin key can run
+  it, from the Convex CLI or dashboard. Let existing admins grant admin in the
+  app only with MFA, a second admin's approval and short sessions, and later
+  split the role into narrower ones such as moderator and support.
 - An append-only audit log for role changes, listing removals and Trusted
   Lender marks. Today these are structured log lines plus `removedBy` and
   `markedBy` fields on the rows.
