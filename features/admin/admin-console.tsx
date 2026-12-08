@@ -2,6 +2,8 @@
 
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import { appError } from '@/convex/model/errors';
+import { isAdminRole } from '@/convex/model/users';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AdminAutomation } from './admin-automation';
@@ -10,8 +12,8 @@ import { AdminLoans } from './admin-loans';
 import { AdminUsers } from './admin-users';
 
 /**
- * Loans, listings, users and automation problems for admins. A non-admin sees a notice instead of tabs whose
- * queries the server would refuse; the server checks the role on every admin call either way.
+ * Loans, listings, users and automation problems for admins. A non-admin never gets the tabs;
+ * the server checks the role on every admin call either way.
  */
 export const AdminConsole = () => {
   const current = useQuery(api.users.getCurrent);
@@ -22,13 +24,9 @@ export const AdminConsole = () => {
       </div>
     );
   }
-  if (current.role !== 'admin') {
-    return (
-      <p className="text-muted-foreground">
-        Only admins can use this page. Ask an admin if you need help with a listing or a loan.
-      </p>
-    );
-  }
+  // The page's server guard turns non-admins away, so this is reached only if the role changes
+  // while the page is open. Throw to the error page rather than render the tabs.
+  if (!isAdminRole(current.role)) throw appError('FORBIDDEN');
   return (
     <Tabs defaultValue="loans">
       <TabsList>

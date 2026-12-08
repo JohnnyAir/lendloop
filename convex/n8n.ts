@@ -6,6 +6,7 @@ import { v, type Infer } from 'convex/values';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import { N8N_RATE_LIMITS, tryRateLimit } from './lib/rateLimits.ts';
+import { isPushedNotice } from './model/notifications.ts';
 import { scheduleClaimRelease, scheduleLeaseExpiry, toStoredRange } from './lib/requests.ts';
 import { literals } from './schema.ts';
 import { claimDelivery, completeDelivery, type Delivery } from './model/delivery.ts';
@@ -24,6 +25,8 @@ export const spendRateLimit = internalMutation({
 });
 
 const claimArgs = v.union(
+  // Every notification Convex pushes to the webhook, request or lender notice. The wire value
+  // predates lender notices and stays so the signed contract and imported workflows still match.
   v.object({ kind: v.literal('request_notification'), eventKey: v.string() }),
   v.object({ kind: v.literal('overdue_reminder'), requestId: v.string() }),
 );
@@ -83,7 +86,7 @@ export const claim = internalMutation({
     const now = Date.now();
     if (body.kind === 'request_notification') {
       const row = await findByKey(ctx, body.eventKey);
-      return row?.notice.kind === 'request_notification'
+      return row !== null && isPushedNotice(row.notice)
         ? claimRow(ctx, { row, now })
         : { status: 'not_found' };
     }

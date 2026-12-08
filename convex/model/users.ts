@@ -41,6 +41,13 @@ export const toProfile = ({ givenName, email, emailVerified }: IdentityClaims): 
   return { firstName: parseFirstName(givenName) ?? FALLBACK_FIRST_NAME, email: parsedEmail };
 };
 
+export const ROLES = ['user', 'admin'] as const;
+
+export type Role = (typeof ROLES)[number];
+
+/** True for the admin role. The only place the admin rule is written, server and client. */
+export const isAdminRole = (role: Role): boolean => role === 'admin';
+
 /** True when an admin has marked the user a Trusted Lender. */
 export const isTrustedLender = ({
   trustedLender,

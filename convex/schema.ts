@@ -4,13 +4,14 @@ import { rateLimitTables } from 'convex-helpers/server/rateLimit';
 import { CANCEL_REASONS, DECLINE_REASONS, REMOVAL_REASONS } from './model/requests.ts';
 import { CATEGORIES, CONDITIONS } from './model/validators.ts';
 import { DELIVERY_ERROR_CODES } from './model/delivery.ts';
+import { ROLES } from './model/users.ts';
 import { WORKFLOW_ERROR_CODES } from './model/webhooks.ts';
 
 /** A union validator of string literals, built from a constant list. */
 export const literals = <T extends string>(values: readonly [T, T, ...T[]]) =>
   v.union(...values.map((value) => v.literal(value)));
 
-export const roleValidator = v.union(v.literal('user'), v.literal('admin'));
+export const roleValidator = literals(ROLES);
 export const categoryValidator = literals(CATEGORIES);
 export const conditionValidator = literals(CONDITIONS);
 
@@ -111,11 +112,19 @@ export default defineSchema({
     .index('by_status_start', ['state.status', 'startDate']),
   // The outbox and activity log: one row per notification or reminder, keyed for idempotency.
   automationEvents: defineTable({
-    requestId: v.id('borrowRequests'),
+    // The request a notification or reminder is about; absent for notices to a lender about an
+    // admin action, which name their tool or user in `notice`.
+    requestId: v.optional(v.id('borrowRequests')),
     idempotencyKey: v.string(),
     notice: v.union(
       v.object({ kind: v.literal('request_notification'), event: requestEventValidator }),
       v.object({ kind: v.literal('overdue_reminder'), date: v.string() }),
+      v.object({ kind: v.literal('listing_removed'), toolId: v.id('tools') }),
+      v.object({
+        kind: v.literal('trusted_lender_changed'),
+        userId: v.id('users'),
+        trusted: v.boolean(),
+      }),
     ),
     delivery: deliveryValidator,
   })

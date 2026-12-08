@@ -112,6 +112,8 @@ const runCode = (code: string, { env = {}, input = [], nodes = {}, binary }: Con
 // are checked against signRequest / verifyRequest, which signing.test.ts pins to the vectors.
 const TEST_SECRET = 'test-only-secret-'.padEnd(64, 'z');
 const NOW_SECONDS = 1_800_000_000;
+const APP_URL = 'https://lendloop.example';
+const APP_ENV = { LENDLOOP_APP_URL: APP_URL };
 
 const PAYLOAD = {
   eventKey: 'notify:r1:approved',
@@ -160,7 +162,7 @@ describe('request-notification "Verify signature"', () => {
   }> = {}) => {
     const { timestamp, signature } = await signed();
     return runCode(codeOf(NOTIFICATION, 'Verify signature'), {
-      env: { N8N_WEBHOOK_SECRET: secret },
+      env: { N8N_WEBHOOK_SECRET: secret, ...APP_ENV },
       input: [
         {
           json: {
@@ -257,6 +259,45 @@ describe('request-notification "Verify signature"', () => {
 
   test('given a signed body that breaks the payload contract, should fail loudly', async () => {
     const body = JSON.stringify({ ...PAYLOAD, dates: undefined });
+    const { timestamp, signature } = await signed({ body });
+
+    const actual = verify({
+      body,
+      headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+    });
+
+    await expect(actual).rejects.toThrow('Notification payload does not match the contract');
+  });
+
+  const LENDER = {
+    eventKey: 'notify:x',
+    recipient: { email: 'bob@example.com', firstName: 'Bob' },
+  };
+
+  test.each([
+    ['a Trusted Lender mark', { ...LENDER, type: 'trusted_lender.marked' }],
+    ['a removed listing', { ...LENDER, type: 'listing.removed', tool: { name: 'Drill' } }],
+  ])(
+    'given a signed lender notice for %s, should accept it without dates',
+    async (_label, payload) => {
+      const body = JSON.stringify(payload);
+      const { timestamp, signature } = await signed({ body });
+
+      const actual = await verify({
+        body,
+        headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },
+      });
+      const expected = [{ json: { valid: true, payload } }];
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ['a removed listing without its tool', { ...LENDER, type: 'listing.removed' }],
+    ['an unknown type', { ...LENDER, type: 'trusted_lender.revoked' }],
+  ])('given a signed lender notice with %s, should fail loudly', async (_label, payload) => {
+    const body = JSON.stringify(payload);
     const { timestamp, signature } = await signed({ body });
 
     const actual = verify({
@@ -369,7 +410,7 @@ describe('signing requests to Convex', () => {
       const path = targetPath(workflow, node);
       const result = (await runCode(codeOf(workflow, node), {
         ...context,
-        env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
+        env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET, ...APP_ENV },
       })) as Item | readonly Item[];
       const json = (Array.isArray(result) ? result[0] : result)?.json ?? {};
       const body = String(json.body);
@@ -403,7 +444,7 @@ describe('signing requests to Convex', () => {
 
   test('given the reminder claim, should sign exactly the loan id and keep the loan for later nodes', async () => {
     const result = (await runCode(codeOf(REMINDER_SEND, 'Sign reminder claim'), {
-      env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET },
+      env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET, ...APP_ENV },
       input: [{ json: LOAN }],
     })) as Item;
 
@@ -529,9 +570,116 @@ describe('workflow wiring', () => {
   });
 });
 
+/** A webhook call Convex signed, so "Verify signature" reaches its site-URL guard. */
+const signedWebhook = async (): Promise<Context> => {
+  const body = new TextEncoder().encode(PAYLOAD_TEXT);
+  const { timestamp, signature } = await signRequest({
+    secret: TEST_SECRET,
+    now: NOW_SECONDS * 1000,
+    method: 'POST',
+    path: WEBHOOK_PATH,
+    body,
+  });
+  return {
+    env: { N8N_WEBHOOK_SECRET: TEST_SECRET },
+    input: [
+      {
+        json: { headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature } },
+      },
+    ],
+    binary: body,
+  };
+};
+
+/** The site-URL guard each workflow runs before it claims a delivery from Convex. */
+const ORIGIN_GUARDS = [
+  { node: 'Verify signature', workflow: NOTIFICATION, context: signedWebhook },
+  {
+    node: 'Sign reminder claim',
+    workflow: REMINDER_SEND,
+    context: (): Promise<Context> =>
+      Promise.resolve({ env: { CONVEX_WEBHOOK_SECRET: TEST_SECRET }, input: [{ json: LOAN }] }),
+  },
+] as const;
+
+const GUARD_START = 'const APP_URL';
+const GUARD_END = "in development');";
+
+/** The guard's code in a node, from its first line to the end of its error message. */
+const guardText = (workflow: Workflow, node: string): string | undefined => {
+  const code = codeOf(workflow, node);
+  const start = code.indexOf(GUARD_START);
+  const end = code.indexOf(GUARD_END);
+  return start < 0 || end < start ? undefined : code.slice(start, end + GUARD_END.length);
+};
+
+describe('the LENDLOOP_APP_URL guard', () => {
+  test('given both workflows, should check the site URL with the same code', () => {
+    const [first, second] = ORIGIN_GUARDS.map(({ node, workflow }) => guardText(workflow, node));
+
+    const actual = { found: first !== undefined, same: first === second };
+    const expected = { found: true, same: true };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given a bad site URL and a forged webhook call, should still answer 401 without failing', async () => {
+    const actual = await runCode(codeOf(NOTIFICATION, 'Verify signature'), {
+      env: { N8N_WEBHOOK_SECRET: TEST_SECRET, LENDLOOP_APP_URL: 'not a url' },
+      input: [{ json: { headers: {} } }],
+    });
+    const expected = [{ json: { valid: false, reason: 'missing_header' } }];
+
+    expect(actual).toEqual(expected);
+  });
+
+  describe.each(ORIGIN_GUARDS)('"$node"', ({ node, workflow, context }) => {
+    const run = async (value: string | undefined) => {
+      const base = await context();
+      return runCode(codeOf(workflow, node), {
+        ...base,
+        env: { ...base.env, ...(value === undefined ? {} : { LENDLOOP_APP_URL: value }) },
+      });
+    };
+
+    test.each([
+      ['no site URL', undefined],
+      ['a site URL with a path', `${APP_URL}/app`],
+      ['a site URL with a trailing slash', `${APP_URL}/`],
+      ['plain http off this machine', 'http://lendloop.example'],
+      ['credentials', 'https://a:b@lendloop.example'],
+      ['an empty host', 'https://.'],
+      ['a host starting with a hyphen', 'https://-'],
+      ['an empty host label', 'https://a..b'],
+      ['port 0', `${APP_URL}:0`],
+      ['a port above 65535', `${APP_URL}:65536`],
+    ])('given %s, should refuse to run', async (_label, value) => {
+      const actual = run(value);
+
+      await expect(actual).rejects.toThrow('LENDLOOP_APP_URL must be a site origin');
+    });
+
+    test.each([
+      ['an https origin', APP_URL],
+      ['an https origin with the highest port', 'https://lendloop.example:65535'],
+      ['localhost in development', 'http://localhost:3000'],
+      ['127.0.0.1 in development', 'http://127.0.0.1:3000'],
+    ])('given %s, should accept it', async (_label, value) => {
+      const actual = await run(value).then(
+        () => 'accepted',
+        (error: unknown) => String(error),
+      );
+      const expected = 'accepted';
+
+      expect(actual).toEqual(expected);
+    });
+  });
+});
+
 describe('request-notification "Render email"', () => {
   const render = (payload: Readonly<Record<string, unknown>>) =>
     runCode(codeOf(NOTIFICATION, 'Render email'), {
+      env: APP_ENV,
       nodes: { 'Verify signature': { json: { valid: true, payload } } },
     });
 
@@ -546,7 +694,8 @@ describe('request-notification "Render email"', () => {
           subject: 'Approved: <b>x</b><a href=//e>y</a>',
           text:
             'Hi Bob,\n\nYour request to borrow the <b>x</b><a href=//e>y</a> from 2027-01-10 to ' +
-            '2027-01-12 was approved. Arrange the pick-up with the owner.\n\nLendLoop',
+            '2027-01-12 was approved. Arrange the pick-up with the owner.\n\n' +
+            `Sign in to LendLoop: ${APP_URL}/app/requests\n\nLendLoop`,
         },
       },
     ];
@@ -563,6 +712,9 @@ describe('request-notification "Render email"', () => {
     'request.cancelled:listing_removed': 'Cancelled: Drill',
     'request.cancelled:expired': 'Expired: Drill',
     'request.returned': 'Returned: Drill',
+    'listing.removed': 'Listing removed: Drill',
+    'trusted_lender.marked': 'You are now a Trusted Lender',
+    'trusted_lender.unmarked': 'Your Trusted Lender mark was removed',
   };
   const WITH_REASONS: Readonly<Record<string, readonly string[]>> = {
     'request.declined': DECLINE_REASONS,
@@ -591,6 +743,77 @@ describe('request-notification "Render email"', () => {
     },
   );
 
+  test.each([
+    [
+      'a removed listing',
+      { type: 'listing.removed', tool: { name: 'Drill' } },
+      'Listing removed: Drill',
+      'Hi Bob,\n\nAn admin removed your Drill listing from LendLoop. Its open requests and loans ' +
+        'that had not started were cancelled, and those borrowers were told. A loan in progress ' +
+        'stays until the tool is returned.\n\n' +
+        `Sign in to LendLoop: ${APP_URL}/app/listings\n\nLendLoop`,
+    ],
+    [
+      'a Trusted Lender mark',
+      { type: 'trusted_lender.marked' },
+      'You are now a Trusted Lender',
+      'Hi Bob,\n\nAn admin marked you as a Trusted Lender on LendLoop. Neighbours now see a ' +
+        'Trusted Lender badge on your listings.\n\n' +
+        `Sign in to LendLoop: ${APP_URL}/app/listings\n\nLendLoop`,
+    ],
+    [
+      'a removed Trusted Lender mark',
+      { type: 'trusted_lender.unmarked' },
+      'Your Trusted Lender mark was removed',
+      'Hi Bob,\n\nAn admin removed your Trusted Lender mark on LendLoop. Your listings no ' +
+        'longer show the badge.\n\n' +
+        `Sign in to LendLoop: ${APP_URL}/app/listings\n\nLendLoop`,
+    ],
+  ] as const)(
+    'given %s with no dates, should write the lender a plain-text email',
+    async (_label, fields, subject, text) => {
+      const actual = await render({
+        eventKey: 'notify:x',
+        recipient: { email: 'bob@example.com', firstName: 'Bob' },
+        ...fields,
+      });
+      const expected = [{ json: { to: 'bob@example.com', subject, text } }];
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
+  const LINKS: Readonly<Record<string, string>> = {
+    'request.created': '/app/incoming',
+    'request.approved': '/app/requests',
+    'request.declined:owner': '/app/requests',
+    'request.declined:overlap': '/app/requests',
+    'request.cancelled:borrower': '/app/incoming',
+    'request.cancelled:listing_removed': '/app/requests',
+    'request.cancelled:expired': '/app/requests',
+    'request.returned': '/app/requests',
+    'listing.removed': '/app/listings',
+    'trusted_lender.marked': '/app/listings',
+    'trusted_lender.unmarked': '/app/listings',
+  };
+
+  test.each(TEMPLATE_ROWS)(
+    'given %s with reason %s, should end with a sign-in link to the page it is about',
+    async (type, reason) => {
+      const key = reason === undefined ? type : `${type}:${reason}`;
+      const result = (await render({
+        ...PAYLOAD,
+        type,
+        ...(reason === undefined ? {} : { reason }),
+      })) as readonly Item[];
+
+      const actual = String(result[0]?.json.text).split('\n\n').slice(-2);
+      const expected = [`Sign in to LendLoop: ${APP_URL}${LINKS[key] ?? 'missing'}`, 'LendLoop'];
+
+      expect(actual).toEqual(expected);
+    },
+  );
+
   test('given an unknown reason, should fail rather than send a wrong email', async () => {
     const actual = render({ ...PAYLOAD, type: 'request.declined', reason: 'other' });
 
@@ -601,6 +824,7 @@ describe('request-notification "Render email"', () => {
 describe('overdue-reminder-send "Render reminder"', () => {
   test('given an overdue loan, should address the borrower in plain text', async () => {
     const actual = await runCode(codeOf(REMINDER_SEND, 'Render reminder'), {
+      env: APP_ENV,
       input: [{ json: { decision: 'proceed', eventKey: 'reminder:jd7abc:2027-01-10' } }],
       nodes: { 'Sign reminder claim': { json: { loan: { ...LOAN, toolName: '<i>Drill</i>' } } } },
     });
@@ -611,7 +835,8 @@ describe('overdue-reminder-send "Render reminder"', () => {
         subject: 'Reminder: please return the <i>Drill</i>',
         text:
           'Hi Bob,\n\nThe <i>Drill</i> you borrowed was due back on 2027-01-08, 2 days ago. ' +
-          'Please return it to the owner, who will mark it returned in LendLoop.\n\nLendLoop',
+          'Please return it to the owner, who will mark it returned in LendLoop.\n\n' +
+          `Sign in to LendLoop: ${APP_URL}/app/requests\n\nLendLoop`,
       },
     };
 

@@ -159,6 +159,7 @@ reach a container on your machine.
 | `N8N_WEBHOOK_SECRET`                | Convex env, n8n       | yes         | Convex → n8n HMAC secret                        |
 | `CONVEX_WEBHOOK_SECRET`             | Convex env, n8n       | yes         | n8n → Convex HMAC secret                        |
 | `LENDLOOP_SEED_ENABLED`             | Convex env (dev only) | no          | `true` allows `npm run seed`; never set in prod |
+| `LENDLOOP_APP_URL`                  | `.env.local`, n8n     | no          | Site origin for the sign-in link in user emails |
 
 Convex reads its variables only in `convex/env.ts`. A missing or invalid value
 fails closed with an error that names the variable and never shows its value.
@@ -217,6 +218,21 @@ twice. Once the mutation commits, `automation.deliver` POSTs a minimal payload
 (event key, type, reason, the recipient's email and first name, tool name and
 dates; no ids other than the event key, which contains the request id, and no
 notes or details of the other party) to `N8N_REQUEST_WEBHOOK_URL`.
+
+Admin actions on a lender go through the same outbox and webhook:
+
+- An admin removing a listing tells its owner (`listing.removed`, keyed
+  `notify:tool:<toolId>:removed`, with the tool name). An owner removing their
+  own listing sends nothing to them; borrowers hear through their cancelled
+  requests either way.
+- An admin marking or unmarking a Trusted Lender tells that user
+  (`trusted_lender.marked` / `trusted_lender.unmarked`, keyed
+  `notify:user:<userId>:trusted|untrusted:<time>`). Setting the mark it already
+  has sends nothing.
+- These payloads carry only the event key, type, the recipient's email and
+  first name, and the tool name for a removal: no dates and nothing about the
+  admin. n8n claims them like request notifications, with
+  `{ kind: 'request_notification', eventKey }`.
 
 - n8n answers `200` only after it has sent the email and completed the event.
 - `429`, `5xx` and network errors are retried after 1, 5, 15 and 30 minutes, five
@@ -377,6 +393,20 @@ cannot become markup (a mail client may still turn a URL-like name into a link).
 messages. n8n keeps no execution data for successful runs; failed runs, which
 can include a recipient's email, are kept for 7 days for debugging
 (`EXECUTIONS_DATA_MAX_AGE=168`).
+
+**Sign-in links.** Every user email ends with "Sign in to LendLoop:" and a link
+to the page it is about: `/app/incoming` for an owner's request news,
+`/app/requests` for a borrower's (and overdue reminders), `/app/listings` for
+admin notices. A signed-out reader signs in first and lands there. The origin
+comes from `LENDLOOP_APP_URL` in n8n's environment (`docker-compose.yml`
+defaults it to `http://localhost:3000` for local development). Each workflow
+checks it after verifying the request and before it claims a delivery, and refuses
+to run unless it is an origin only: `https` with a real host name and a valid
+port, or `http` on localhost. A bad value fails the run before anything is
+claimed, and the error workflow alerts the operator. Convex retries the
+notification with backoff, a bounded number of times, then records it as
+failed; a reminder that could not run is not sent that day, and the next daily
+run sends the next one.
 
 ## Working in this repository
 

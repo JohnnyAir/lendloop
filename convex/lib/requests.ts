@@ -2,6 +2,7 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { ActionCtx, MutationCtx, QueryCtx } from '../_generated/server';
 import { appError } from '../model/errors.ts';
+import type { PushedNotice } from '../model/notifications.ts';
 import {
   blockedRange,
   doesLoanBlock,
@@ -118,28 +119,56 @@ export const requirePendingCapacity = async (
 };
 
 /**
- * Adds the notification for a request entering a status to the outbox and schedules its
- * delivery, which runs once this mutation commits. A key that is already in the outbox adds
- * nothing, so a retried mutation cannot notify twice.
+ * The request a request notification or reminder is about. Null when the row has none, which
+ * only lender notices lack, or when the request is gone, which nothing in the app does.
  */
-export const enqueueEvent = async (
+export const requestOf = async (
+  ctx: QueryCtx,
+  row: Doc<'automationEvents'>,
+): Promise<Doc<'borrowRequests'> | null> =>
+  row.requestId === undefined ? null : ctx.db.get('borrowRequests', row.requestId);
+
+/**
+ * Adds a notification to the outbox and schedules its delivery, which runs once this mutation
+ * commits. A key that is already in the outbox adds nothing, so a retried mutation cannot
+ * notify twice.
+ */
+export const enqueueNotification = async (
   ctx: MutationCtx,
-  { requestId, event }: Readonly<{ requestId: Id<'borrowRequests'>; event: RequestEvent }>,
+  {
+    idempotencyKey,
+    requestId,
+    notice,
+  }: Readonly<{
+    idempotencyKey: string;
+    requestId?: Id<'borrowRequests'>;
+    notice: PushedNotice<Doc<'automationEvents'>['notice']>;
+  }>,
 ): Promise<void> => {
-  const idempotencyKey = notificationKey({ requestId, event });
   const existing = await ctx.db
     .query('automationEvents')
     .withIndex('by_key', (q) => q.eq('idempotencyKey', idempotencyKey))
     .first();
   if (existing !== null) return;
   const eventId = await ctx.db.insert('automationEvents', {
-    requestId,
+    ...(requestId === undefined ? {} : { requestId }),
     idempotencyKey,
-    notice: { kind: 'request_notification', event },
+    notice,
     delivery: { status: 'queued', attempts: 0 },
   });
   await ctx.scheduler.runAfter(0, internal.automation.deliver, { eventId, attempt: 1 });
 };
+
+/** Adds the notification for a request entering a status to the outbox. */
+export const enqueueEvent = (
+  ctx: MutationCtx,
+  { requestId, event }: Readonly<{ requestId: Id<'borrowRequests'>; event: RequestEvent }>,
+): Promise<void> =>
+  enqueueNotification(ctx, {
+    idempotencyKey: notificationKey({ requestId, event }),
+    requestId,
+    notice: { kind: 'request_notification', event },
+  });
 
 /**
  * The only way a request changes status: checks the transition table (CONFLICT when the change

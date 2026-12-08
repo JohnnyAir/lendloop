@@ -19,7 +19,7 @@ const noop = () => undefined;
 
 const DELIVERIES: readonly AdminDelivery[] = [
   {
-    tool: { name: 'Tent' },
+    subject: 'Tent',
     activity: {
       activityId: 'event_1' as Id<'automationEvents'>,
       notice: { kind: 'request_notification', event: { status: 'pending' }, recipient: 'owner' },
@@ -29,7 +29,7 @@ const DELIVERIES: readonly AdminDelivery[] = [
     errorCode: 'http_5xx',
   },
   {
-    tool: { name: 'Ladder' },
+    subject: 'Ladder',
     activity: {
       activityId: 'event_2' as Id<'automationEvents'>,
       notice: { kind: 'overdue_reminder', date: '2027-01-10' },

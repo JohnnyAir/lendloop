@@ -79,6 +79,12 @@ const insertEvent = (
 
 const APPROVED: RequestState = { status: 'approved', approvedAt: 0 };
 
+/** Outbox rows about an admin action on a lender, oldest first. */
+const readLenderNotices = async (t: Test) =>
+  (await t.run((ctx) => ctx.db.query('automationEvents').collect())).filter(
+    ({ notice }) => notice.kind === 'listing_removed' || notice.kind === 'trusted_lender_changed',
+  );
+
 describe('admin access', () => {
   type Call = (s: Setup, as: Setup['admin']['as'] | Test) => Promise<unknown>;
   const CALLS: readonly (readonly [string, Call])[] = [
@@ -191,6 +197,31 @@ describe('admin.removeTool', () => {
       later: { status: 'cancelled:listing_removed', notifications: 1 },
       pending: { status: 'cancelled:listing_removed', notifications: 1 },
     };
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given an admin removal, should queue one notice to the owner naming only the tool', async () => {
+    const s = await setup();
+    await s.admin.as.mutation(api.admin.removeTool, { toolId: s.toolId });
+
+    const actual = (await readLenderNotices(s.t)).map(({ requestId, notice }) => ({
+      requestId,
+      notice,
+    }));
+    const expected = [
+      { requestId: undefined, notice: { kind: 'listing_removed', toolId: s.toolId } },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('given the owner removing their own tool, should not notify them', async () => {
+    const s = await setup();
+    await s.alice.as.mutation(api.tools.remove, { toolId: s.toolId });
+
+    const actual = await readLenderNotices(s.t);
+    const expected: readonly unknown[] = [];
 
     expect(actual).toEqual(expected);
   });
@@ -409,6 +440,23 @@ describe('admin.setTrustedLender', () => {
     expect(actual).toEqual(expected);
   });
 
+  test('given a mark set, set again and cleared, should notify the user once per change', async () => {
+    const s = await setup();
+    const set = (trusted: boolean) =>
+      s.admin.as.mutation(api.admin.setTrustedLender, { userId: s.alice.userId, trusted });
+    await set(true);
+    await set(true);
+    await set(false);
+
+    const actual = (await readLenderNotices(s.t)).map(({ notice }) => notice);
+    const expected = [
+      { kind: 'trusted_lender_changed', userId: s.alice.userId, trusted: true },
+      { kind: 'trusted_lender_changed', userId: s.alice.userId, trusted: false },
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given a user that does not exist, should answer NOT_FOUND', async () => {
     const s = await setup();
     const ghost = await s.t.run(async (ctx) => {
@@ -432,6 +480,43 @@ describe('admin.setTrustedLender', () => {
 });
 
 describe('admin.listAutomationFailures', () => {
+  test('given failed lender notices, should name the tool or the user they were about', async () => {
+    const s = await setup();
+    await s.admin.as.mutation(api.admin.setTrustedLender, {
+      userId: s.alice.userId,
+      trusted: true,
+    });
+    await s.admin.as.mutation(api.admin.removeTool, { toolId: s.toolId });
+    await s.t.run(async (ctx) => {
+      const rows = await ctx.db.query('automationEvents').collect();
+      await Promise.all(
+        rows.map((row) =>
+          ctx.db.patch('automationEvents', row._id, {
+            delivery: {
+              status: 'failed',
+              attempts: 5,
+              failedAt: row._creationTime,
+              errorCode: 'http_5xx',
+            },
+          }),
+        ),
+      );
+    });
+
+    const actual = (
+      await s.admin.as.query(api.admin.listAutomationFailures, {
+        status: 'failed',
+        paginationOpts: PAGE,
+      })
+    ).page.map(({ subject, activity }) => [subject, activity.notice]);
+    const expected = [
+      [TOOL.name, { kind: 'listing_removed' }],
+      ['Alice', { kind: 'trusted_lender_changed', trusted: true }],
+    ];
+
+    expect(actual).toEqual(expected);
+  });
+
   test('given failed, claimed and delivered rows, should list only the asked status newest first with codes', async () => {
     const s = await setup();
     const requestId = await insertRequest(s, { from: -5, to: -2, state: APPROVED });
@@ -472,7 +557,7 @@ describe('admin.listAutomationFailures', () => {
     const expected = {
       failed: [
         {
-          tool: { name: TOOL.name },
+          subject: TOOL.name,
           activity: {
             activityId: expect.any(String) as unknown,
             notice: reminder,
@@ -482,7 +567,7 @@ describe('admin.listAutomationFailures', () => {
           errorCode: 'http_4xx',
         },
         {
-          tool: { name: TOOL.name },
+          subject: TOOL.name,
           activity: {
             activityId: expect.any(String) as unknown,
             notice: reminder,
