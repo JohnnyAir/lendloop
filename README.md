@@ -3,10 +3,94 @@
 Borrow what you need. Lend what you don't.
 
 A neighbourhood tool-lending board built with Next.js, Clerk, Convex and n8n.
+Neighbours list tools they are willing to lend, ask to borrow each other's
+tools for a date range, and get email notifications and overdue reminders sent
+by n8n.
 
-> The application is being built. Local setup, environment variables,
-> architecture and the security and data-minimisation decisions will be
-> documented here as each part lands.
+- **Public page:** the LendLoop name, tagline, the tools available today (name
+  and category only) and a "Sign in to lend or borrow" button.
+- **Signed in:** browse every tool with its availability and filter by category;
+  list, edit and remove your own tools; request to borrow; approve, decline and
+  mark returned on your own tools; "My listings", "My requests" and "Incoming
+  requests", each loan showing its latest notification or reminder.
+- **Admin:** remove any listing, view all loans, mark or unmark a Trusted
+  Lender, and see failed or unconfirmed automation.
+- **Automation:** a signed webhook from Convex to n8n for every request change
+  and admin notice, a daily overdue-reminder run that writes its result back,
+  and an error workflow that alerts the operator and records each failure.
+
+Contents: [Architecture](#architecture) ·
+[Local setup](#local-setup) ·
+[Development](#development) ·
+[Security and data minimisation](#security-and-data-minimisation) ·
+[Requirements coverage](#requirements-coverage) ·
+[Running in production](#running-in-production)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  browser[Browser] -->|pages| next[Next.js App Router]
+  browser -->|sign-in| clerk[Clerk]
+  browser -->|queries and mutations with a Clerk JWT| convex[Convex functions]
+  next -->|server-side role check for /app/admin| convex
+  clerk -.->|JWT template convex, verified by Convex| convex
+  convex -->|outbox row, then a signed POST| n8n[n8n workflows]
+  n8n -->|signed POST: claim, complete, overdue loans, failures| http[Convex HTTP actions]
+  http --> convex
+  n8n -->|SMTP| mail[Email, Mailpit locally]
+```
+
+- **Next.js** (App Router) renders the public page and the signed-in app.
+  `proxy.ts` sends signed-out visitors on `/app/*` to sign-in and sets a
+  per-request nonce Content Security Policy. Pages hold no data rules: the
+  browser talks to Convex directly with the user's Clerk token.
+- **Clerk** signs users in. Convex verifies the token issued from the
+  `convex` JWT template, and `users.ensureCurrent` creates the user's row from
+  its verified claims.
+- **Convex** holds all data and every rule, through the function builders in
+  `convex/lib/functions.ts` (`publicQuery`, `identityMutation`,
+  `userQuery`/`userMutation`, `adminQuery`/`adminMutation`). Domain rules
+  (the request state machine, dates, availability, payloads) are pure
+  functions in `convex/model/`.
+- **n8n** sends every email. Convex pushes notifications to a webhook; n8n
+  pulls overdue loans on a schedule. n8n never reads the database: it calls
+  four signed Convex HTTP endpoints (`convex/http.ts`).
+- **Mailpit** catches all email locally.
+
+### How a notification travels
+
+A request change, or an admin action on a lender, writes an `automationEvents`
+outbox row in the same transaction, so a notification is never lost or sent
+for a change that rolled back. Once it commits, Convex POSTs a signed, minimal
+payload to n8n, which **claims** the event, emails the recipient and
+**completes** it; the app shows the result on the loan ("Borrower notified of
+the approval"). Overdue reminders work the other way round: n8n pulls the
+overdue loans daily and claims and completes one reminder per loan. Any failed
+run reaches the error workflow. Details:
+[Notification delivery](#notification-delivery-and-request-signing),
+[Endpoints for n8n](#endpoints-for-n8n), [n8n workflows](#n8n-workflows).
+
+### Key decisions
+
+- **Convex is the only access layer.** The UI only hides what Convex would
+  refuse anyway; see [Security](#security-and-data-minimisation).
+- **Claim and complete.** n8n confirms each send explicitly, so Convex knows the
+  difference between "n8n answered 200" and "the email went out", and an
+  unconfirmed send is visible rather than assumed.
+- **States are unions, not flags.** A request is `pending`, `approved`,
+  `declined` or `cancelled` (both with a reason), or `returned`, and changes
+  only through one transition table. A delivery is `queued`, `claimed`,
+  `delivered` or `failed` with an error code. Availability and "overdue" are
+  derived from dates, never stored.
+- **Dates are calendar dates** (`YYYY-MM-DD`) in the neighbourhood's time zone
+  (Europe/London), so a loan is overdue the day after its end date wherever the
+  server runs. The app works out today's date in that zone and passes it to
+  queries as an argument, rather than queries reading the clock, which keeps
+  Convex query results cacheable.
+- **Soft deletes.** Removing a listing marks it removed with who and why, and
+  cancels its pending requests and loans that have not started, so history and
+  activity stay intact.
 
 ## Local setup
 
@@ -159,7 +243,8 @@ reach a container on your machine.
 | `N8N_WEBHOOK_SECRET`                | Convex env, n8n       | yes         | Convex → n8n HMAC secret                        |
 | `CONVEX_WEBHOOK_SECRET`             | Convex env, n8n       | yes         | n8n → Convex HMAC secret                        |
 | `LENDLOOP_SEED_ENABLED`             | Convex env (dev only) | no          | `true` allows `npm run seed`; never set in prod |
-| `LENDLOOP_APP_URL`                  | `.env.local`, n8n     | no          | Site origin for the sign-in link in user emails |
+| `LENDLOOP_OPERATOR_EMAIL`           | `.env.local` (to n8n) | no          | Where the error workflow sends failure alerts   |
+| `LENDLOOP_APP_URL`                  | `.env.local` (to n8n) | no          | Site origin for the sign-in link in user emails |
 
 Convex reads its variables only in `convex/env.ts`. A missing or invalid value
 fails closed with an error that names the variable and never shows its value.
@@ -233,6 +318,8 @@ Admin actions on a lender go through the same outbox and webhook:
   first name, and the tool name for a removal: no dates and nothing about the
   admin. n8n claims them like request notifications, with
   `{ kind: 'request_notification', eventKey }`.
+
+Delivery rules:
 
 - n8n answers `200` only after it has sent the email and completed the event.
 - `429`, `5xx` and network errors are retried after 1, 5, 15 and 30 minutes, five
@@ -407,6 +494,156 @@ claimed, and the error workflow alerts the operator. Convex retries the
 notification with backoff, a bounded number of times, then records it as
 failed; a reminder that could not run is not sent that day, and the next daily
 run sends the next one.
+
+## Security and data minimisation
+
+### Authentication and roles
+
+- **Sign-in:** Clerk. Convex verifies every token against the Clerk issuer,
+  and refuses an account without a verified email.
+- **Deny by default:** every public Convex function is built from
+  `convex/lib/functions.ts`, which authenticates before the handler runs.
+  ESLint forbids the raw builders anywhere else, and
+  `convex/authorization.test.ts` calls every registered public function
+  signed out and expects `UNAUTHENTICATED`; only `tools.listPublic` is public
+  by design.
+- **Roles** (`user`, `admin`) live on the user row. New users are always
+  `user`; only an operator can promote someone (`admin.setRole`, an internal
+  mutation run from the CLI). The role is read on every call, so a change
+  applies at once. `isAdminRole` in `convex/model/users.ts` is the one place the
+  rule is written.
+- **Ownership:** owners edit and remove only their own tools and act only on
+  requests for them; borrowers act only on their own requests. A caller who is
+  not a party gets `NOT_FOUND`, so other users' records cannot be probed; a
+  party acting in the other's role (a borrower approving) gets `FORBIDDEN`. No
+  public argument can name a role or an owner, which the authorization test
+  also checks.
+- **Admin pages:** `/app/admin` checks the role on the server and shows the
+  404 page to anyone else; a test fails if a page there skips that check. The
+  check only hides the page: the data behind it is refused by Convex anyway.
+- **Abuse limits:** per user, at most 20 new tools and 10 new requests an hour;
+  one pending request per borrower per tool, and 50 pending requests per tool.
+- **Browser:** a nonce Content Security Policy, HSTS in production and framing
+  denial (see [Security headers](#security-headers)).
+
+### What crosses each boundary
+
+| Boundary                               | Gets                                                                                                                                                                                                                             | Never gets                                                               |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Public page (`tools.listPublic`)       | Name and category of tools available on the date the caller passes (the page sends today), at most 100                                                                                                                           | Owner name, email or id; tool id, condition, description                 |
+| Signed-in tool list (`tools.list`)     | Tool fields, availability, the owner's first name and Trusted Lender mark, whether it is yours                                                                                                                                   | Owner email or id                                                        |
+| Booked dates (`requests.bookedRanges`) | Date ranges of a tool's current and upcoming approved loans, for the borrow form                                                                                                                                                 | Who booked them                                                          |
+| Request lists                          | Tool name and category, dates, note, state, the other party's first name, the latest delivery status                                                                                                                             | The other party's email or id                                            |
+| Admin views                            | Users' ids, first names, roles and Trusted Lender marks; loans with first names, dates and phase; failed deliveries with what they were about, error code and attempts; failed n8n runs as execution id, workflow, node and code | Emails, payloads, event keys                                             |
+| Convex → n8n notification              | Event key, type, reason, the recipient's email and first name, tool name, dates (request types only)                                                                                                                             | Ids beyond those inside the event key, notes, the other party, the admin |
+| n8n ← Convex overdue list              | Request id, the borrower's email and first name, tool name, due date, days overdue                                                                                                                                               | The owner, notes, anything about other loans                             |
+| n8n → Convex failure report            | Execution id, workflow and node name, an error code from a fixed list                                                                                                                                                            | Error messages (they can hold emails or response bodies)                 |
+| Emails                                 | Plain text: the recipient's first name, the tool, dates, a sign-in link with no ids or tokens                                                                                                                                    | Markup, the other party's contact details                                |
+| Logs (Convex and n8n)                  | Event names, ids and reason codes                                                                                                                                                                                                | Emails, payloads, secrets, response bodies                               |
+
+Convex `returns` validators are strict, so a function cannot return a field
+its validator does not list.
+
+### Integration security
+
+Both directions are HMAC-signed with separate secrets, the Convex endpoints
+check size and signature before decoding a body, every write-back is keyed so
+a retry creates no second record, and a failed run always reaches the error
+workflow and the admin's Automation tab. Convex refuses a webhook URL that is
+not `https` outside local development. Details:
+[Notification delivery](#notification-delivery-and-request-signing),
+[Endpoints for n8n](#endpoints-for-n8n), [n8n workflows](#n8n-workflows).
+
+### Secrets
+
+- Secrets live only in environment variables and n8n credentials:
+  `.env.local` (git-ignored), the Convex deployment's environment, the n8n
+  SMTP credential and the n8n encryption key file outside the repository. See
+  [Environment variables](#environment-variables).
+- Exported workflows hold credential references only. `npm run guard:n8n`
+  rejects secrets, inline credentials and `pinData`, and `npm run
+guard:secrets` scans the repository; both run in `npm run quality:agent`,
+  which CI runs alongside gitleaks.
+
+### Accepted risks
+
+- **Emails are at-least-once.** Records are exactly-once, but if n8n sends an
+  email and its completion is lost, a later claim after the 15-minute lease
+  can send it again.
+- **Signed calls can be replayed within five minutes.** There is no nonce;
+  claims and completions are idempotent, so a replay changes nothing.
+- **The public list takes the caller's date.** Anyone can ask which tools are
+  available on another day, which shows when a named tool is out on loan,
+  though never whose it is or who has it.
+- **n8n editors can read the HMAC secrets** through `$env` (see
+  [How n8n gets the HMAC secrets](#n8n-workflows)). Keep n8n editor access to
+  operators.
+- **Failed n8n executions are kept for 7 days**, and can include a recipient's
+  email. Successful ones are not kept.
+- **A mail client may turn a URL-like tool name into a link**, even in plain
+  text.
+- **The public page is capped.** It checks the 300 newest listings and shows
+  at most 100 available tools, with a notice when the list is cut off.
+
+## Requirements coverage
+
+| ID      | Requirement                                        | Implementation                                                                                       | Tests                                                                                            |
+| ------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| PUB-1   | Name and tagline                                   | `app/(public)/page.tsx`                                                                              | `app/(public)/page.test.tsx`                                                                     |
+| PUB-2   | Available tools, name and category only            | `tools.listPublic` (`convex/tools.ts`), `features/public-tools/`                                     | `convex/tools.test.ts` (`tools.listPublic`), `features/public-tools/*.test.tsx`                  |
+| PUB-3   | "Sign in to lend or borrow" wired to Clerk         | `features/public-tools/hero-actions.tsx`                                                             | `features/public-tools/hero-actions.test.tsx`                                                    |
+| APP-1   | List a tool                                        | `tools.create`, `features/tools/tool-form-sheet.tsx`                                                 | `convex/tools.test.ts`, `features/tools/tool-form*.test.ts*`                                     |
+| APP-2   | Request to borrow for a date range                 | `requests.create`, `features/requests/borrow-dialog.tsx`                                             | `convex/requests.test.ts` (`requests.create`), `features/requests/borrow-dialog.test.tsx`        |
+| APP-3   | Approve or decline on own tools                    | `requests.approve`, `requests.decline`                                                               | `convex/requests.test.ts` (`requests.approve`, who may act)                                      |
+| APP-4   | Mark a loan returned                               | `requests.markReturned`                                                                              | `convex/requests.test.ts` (transitions, who may act)                                             |
+| APP-5   | All tools with availability, filter by category    | `tools.list`, `features/tools/tools-browser.tsx`                                                     | `convex/tools.test.ts` (`tools.list`), `features/tools/tools-browser.test.tsx`                   |
+| APP-6   | My listings, My requests, Incoming requests        | `/app/listings`, `/app/requests`, `/app/incoming`                                                    | `features/listings/*.test.tsx`, `features/requests/request-containers.test.tsx`                  |
+| APP-7   | Minimal layout                                     | shadcn dashboard shell (`components/app-sidebar.tsx`, `app/(app)/app/layout.tsx`)                    | `components/app-sidebar.test.tsx`                                                                |
+| RBAC-1  | Rules enforced in Convex                           | `convex/lib/functions.ts`, `convex/lib/auth.ts`                                                      | `convex/authorization.test.ts`, `convex/admin.test.ts`, `convex/requests.test.ts`                |
+| RBAC-2  | Role from a trusted source                         | The `role` field on the user row, `admin.setRole` (internal), `isAdminRole`                          | `convex/authorization.test.ts` (privileged arguments), `convex/users.test.ts`                    |
+| RBAC-3  | Act only on own tools or own borrowing             | `requireToolOwner`, `requireRequestParty`                                                            | `convex/requests.test.ts` (who may act), `convex/tools.test.ts`                                  |
+| Admin   | Remove any listing, view all loans, Trusted Lender | `admin.removeTool`, `admin.listLoans`, `admin.setTrustedLender`, `features/admin/`                   | `convex/admin.test.ts`, `features/admin/*.test.tsx`                                              |
+| AUT-1   | Request notification workflow                      | `convex/lib/requests.ts` (outbox), `convex/automation.ts`, `n8n/workflows/request-notification.json` | `convex/automation.test.ts`, `n8n/workflows.test.ts`                                             |
+| AUT-2   | Daily overdue reminders with write-back            | `overdue-reminders.json`, `overdue-reminder-send.json`, `/n8n/overdue-loans`, claim and complete     | `convex/http.test.ts` (overdue reminders), `n8n/workflows.test.ts`                               |
+| AUT-3   | Signed in both directions                          | `convex/model/signing.ts`, `convex/lib/webhooks.ts`, the n8n signing and verifying nodes             | `convex/model/signing.test.ts` (shared vectors), `convex/http.test.ts`, `n8n/workflows.test.ts`  |
+| AUT-4   | Secrets only in env and credentials                | `convex/env.ts`, n8n credentials, `$env`                                                             | `scripts/quality/secrets.test.ts`, `scripts/quality/n8n-workflows.test.ts`, `convex/env.test.ts` |
+| AUT-5   | Idempotent write-backs                             | Outbox keys, `convex/n8n.ts` claim and complete                                                      | `convex/http.test.ts` (claim, complete), `convex/automation.test.ts` (`enqueueEvent`)            |
+| AUT-6   | Retries and an error workflow                      | `convex/automation.ts` backoff, n8n node retries, `error-handler.json`, `/n8n/workflow-failures`     | `convex/automation.test.ts`, `convex/http.test.ts`, `n8n/workflows.test.ts`                      |
+| AUT-7   | Activity on each loan (bonus)                      | `latestActivity`, `requests.activity`, `features/automation/`                                        | `convex/requests.test.ts` (activity), `features/automation/*.test.ts*`                           |
+| DEL-1–3 | Source, workflow JSON, README                      | This repository, `n8n/workflows/`, this file                                                         | `npm run guard:n8n` for the workflow JSON; the rest by review                                    |
+
+## Running in production
+
+The local stack is for development only. To run LendLoop for real:
+
+- **Hosting.** Deploy Next.js to Vercel (or similar), use a Convex Cloud
+  production deployment, and run n8n on n8n Cloud or self-hosted behind TLS
+  with secure cookies, a persistent database and backups. Set Convex variables
+  in the dashboard or with `npx convex env set --prod`, never from a local
+  file, and never set `LENDLOOP_SEED_ENABLED` there.
+- **Clerk.** A production instance with email verification required, its own
+  `convex` JWT template, and `CLERK_JWT_ISSUER_DOMAIN` pointing at it.
+- **Email.** A real provider (Postmark, SES, Resend) with SPF, DKIM and DMARC
+  on a domain you own, bounce handling, and `LENDLOOP_APP_URL` set to the
+  public `https` origin.
+- **Secrets.** Generate fresh HMAC secrets per environment, keep them in a
+  secret manager, and rotate them on a schedule. Rotation today needs both
+  sides changed together; accepting two secrets during a rollover would remove
+  that window.
+- **n8n access.** Put the editor behind a VPN or SSO, and a rate limit and
+  size limit in front of the webhook at the reverse proxy. External secrets
+  would hide the HMAC secrets from editors, but Code nodes cannot read them,
+  so signing would have to move out of Code nodes first.
+- **Monitoring.** Alert on the error workflow's failures and on deliveries
+  that stay `failed` or unconfirmed, export Convex and n8n logs to a log
+  service, and add uptime checks for the webhook and the Convex endpoints.
+- **Data.** Set retention for `automationEvents` and `workflowFailures`, keep
+  n8n's short execution retention, and have a data-deletion path for a user
+  who leaves (today rows are kept and only listings are soft-deleted).
+- **Testing.** Add an end-to-end smoke suite (Playwright) against a staging
+  stack to CI, alongside `npm run quality:agent`.
+- **Scale.** A larger neighbourhood would need pagination on the public page
+  and an index-backed availability filter.
 
 ## Working in this repository
 
