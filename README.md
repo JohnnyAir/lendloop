@@ -4,10 +4,6 @@ Borrow what you need. Lend what you don't.
 
 A neighbourhood tool-lending board built with Next.js, Clerk, Convex and n8n.
 
-> The application is being built. Local setup, environment variables,
-> architecture and the security and data-minimisation decisions will be
-> documented here as each part lands.
-
 ## Local setup
 
 Everything except Next.js and Clerk runs in Docker: a self-hosted Convex
@@ -377,6 +373,62 @@ cannot become markup (a mail client may still turn a URL-like name into a link).
 messages. n8n keeps no execution data for successful runs; failed runs, which
 can include a recipient's email, are kept for 7 days for debugging
 (`EXECUTIONS_DATA_MAX_AGE=168`).
+
+## Production readiness
+
+What is already production-grade: authorization in every Convex function,
+HMAC signing with a timestamp window in both directions, an idempotent outbox
+with retries and leases, rate limits on tool and request creation and on the
+n8n endpoints, an error workflow that alerts the operator and records the
+failure in Convex, and admin roles that can only be set from the CLI. To run
+LendLoop for real neighbourhoods, I would add the following.
+
+**Infrastructure**
+
+- Separate dev, staging and prod Convex deployments and Clerk instances, with
+  deploys from CI only.
+- Secrets in a managed vault with scheduled rotation. Rotating an HMAC secret
+  would accept the old and new values for a short overlap.
+- n8n on a managed or highly available deployment: queue mode with Redis
+  workers, Postgres instead of SQLite, HTTPS and SSO for the editor, and a rate
+  limit on the public webhook at the reverse proxy.
+- A per-message nonce on signed calls. Today a replay inside the five-minute
+  window is harmless because claims and completions are idempotent, but a nonce
+  store would reject it outright.
+
+**Reliability and observability**
+
+- Rate limits on the remaining mutations (edit, approve, decline, return).
+- Structured logs shipped to a log store, Sentry for the app and Convex, and
+  paging on the error workflow rather than email alone.
+- A way for admins to requeue `failed` notifications once the cause is fixed;
+  today they are recorded and visible but not redriven.
+- Per-user time zones. Dates and the overdue cutoff use Europe/London, which
+  fits one neighbourhood but not several.
+
+**Admin access and compliance**
+
+- Keep admin provisioning out of band, as it is now (`admin:setRole` is an
+  internal mutation). Let existing admins grant admin in the app only with MFA,
+  a second admin's approval and short sessions, and later split the role into
+  narrower ones such as moderator and support.
+- An append-only audit log for role changes, listing removals and Trusted
+  Lender marks. Today these are structured log lines plus `removedBy` and
+  `markedBy` fields on the rows.
+- Account deletion and data export (GDPR and NDPR), driven by Clerk's
+  user-deleted webhook, and a retention policy for loan history and the
+  automation outbox.
+
+**Features**
+
+- Tool photos in Convex file storage, with type and size checks and EXIF and
+  GPS metadata stripped, so a photo never leaks the lender's location.
+- Structured specs per category, such as voltage or blade size.
+- Pickup or delivery scheduling, where the lender's address is shared only
+  with the approved borrower and only for the loan's dates.
+- Handover verification: the borrower shows a one-time code or QR at pickup
+  and the lender confirms it in the app, which proves the right person
+  collected the tool. The same check, in reverse, confirms the return.
 
 ## Working in this repository
 
