@@ -87,6 +87,8 @@ services:
       # Convex HTTP actions, reached over the compose network.
       CONVEX_SITE_URL: http://convex-backend:3211
       LENDLOOP_OPERATOR_EMAIL: ${LENDLOOP_OPERATOR_EMAIL:-operator@lendloop.local}
+      # The public site's origin, for the sign-in link in every user email.
+      LENDLOOP_APP_URL: ${LENDLOOP_APP_URL:-http://localhost:3000}
       # Code nodes' console.log goes to the container log (the webhook logs rejection reasons only).
       CODE_ENABLE_STDOUT: 'true'
       # Signed notification payloads are well under 1 KB; refuse anything over 1 MiB.
